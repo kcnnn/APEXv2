@@ -6,16 +6,26 @@ export function sourceURL(value) {
 
 // Only provider-native citations count as sources, never URLs invented in prose.
 export function parseResearch(data) {
-    if (data.stop_reason && data.stop_reason!=='end_turn') throw new Error('Research did not finish. Retry; no findings were saved.');
-    const blocks=data.content || [];
-    const results=blocks.filter(b=>b.type==='web_search_tool_result');
-    if (!results.some(b=>Array.isArray(b.content) && b.content.some(r=>r.type==='web_search_result'))) throw new Error('Web search returned no sources. Check that web search is enabled for your Claude API account, then retry.');
-    const retrieved=new Set(results.flatMap(b=>Array.isArray(b.content)?b.content:[]).filter(r=>r.type==='web_search_result').map(r=>sourceURL(r.url)).filter(Boolean));
-    const findings=[];
-    for (const block of blocks) {
-        if (block.type!=='text' || typeof block.text!=='string' || !block.text.trim()) continue;
-        const sources=(block.citations || []).filter(c=>c.type==='web_search_result_location' && retrieved.has(sourceURL(c.url))).map(c=>({url:sourceURL(c.url),title:String(c.title || 'Source').slice(0,250)}));
-        if (sources.length && block.text.length<=5000) findings.push({text:block.text.trim(),sources:[...new Map(sources.map(s=>[s.url,s])).values()].slice(0,6)});
+    if (data.status !== 'completed') throw new Error('Research did not finish. Retry; no findings were saved.');
+    const output = data.output || [];
+    const retrieved = new Set(output.filter(item => item.type === 'web_search_call')
+        .flatMap(item => item.action?.sources || []).map(source => sourceURL(source.url)).filter(Boolean));
+    if (!retrieved.size) throw new Error('OpenAI web search returned no sources. Check your project’s web-search access and retry.');
+    const findings = [];
+    for (const message of output.filter(item => item.type === 'message' && item.role === 'assistant')) {
+        for (const block of message.content || []) {
+            if (block.type !== 'output_text' || typeof block.text !== 'string') continue;
+            for (const paragraph of block.text.matchAll(/[^\s][\s\S]*?(?=\n[ \t]*\n|$)/g)) {
+                const text = paragraph[0].trim();
+                const sources = (block.annotations || [])
+                    .filter(citation => citation.type === 'url_citation' && citation.start_index >= paragraph.index &&
+                        citation.end_index <= paragraph.index + paragraph[0].length && retrieved.has(sourceURL(citation.url)))
+                    .map(citation => ({ url: sourceURL(citation.url), title: String(citation.title || 'Source').slice(0, 250) }));
+                if (sources.length && text.length <= 5000) {
+                    findings.push({ text, sources: [...new Map(sources.map(source => [source.url, source])).values()].slice(0, 6) });
+                }
+            }
+        }
     }
     if (!findings.length) throw new Error('No cited product findings were returned. Check the search details or try a clearer photo. Nothing was added to the report.');
     return findings.slice(0,12);
@@ -50,39 +60,22 @@ Use the exact model even if the brand is unknown. Find primary manufacturer prod
 }
 
 export async function researchCitedSources(prompt, signal, progress = () => {}) {
-    const payload={
-        model:API_CONFIG.MODEL,max_tokens:8000,
-        tools:[{type:'web_search_20250305',name:'web_search',max_uses:4}],
-        messages:[{role:'user',content:prompt}]
+    const payload = {
+        model: API_CONFIG.MODEL, max_tokens: 8000,
+        tools: [{ type: 'web_search' }],
+        include: ['web_search_call.action.sources'],
+        messages: [{ role: 'user', content: prompt }]
     };
-    const initialMessages=payload.messages;
-    const paused=[];
-    let expanded=false;
-    for(let attempt=0;attempt<4;attempt++) {
-        if(signal?.aborted) throw new DOMException('Aborted','AbortError');
-        const response=await sendAnthropicRequest({apiKey:getAPIKey(),workspaceId:getWorkspaceId(),signal,payload});
-        if (!response.ok) throw new Error(`Product research failed (API ${response.status}). Check your photo-AI key and Claude web-search access. Your observation is unchanged.`);
-        const data=await response.json();
-        if(data.stop_reason==='pause_turn' && Array.isArray(data.content)) {
-            // Preserve server tool state, including signed thinking blocks. Keep
-            // a single assistant turn across repeated pauses, not adjacent roles.
-            paused.push(...data.content);
-            payload.messages=[...initialMessages,{role:'assistant',content:[...paused]}];
-            progress('The search is still running. Continuing with the sources already found…');
-            continue;
-        }
-        if(data.stop_reason==='max_tokens' && !expanded) {
-            // Retry this request, not the truncated tool payload, once with room
-            // for the model's reasoning and cited answer.
-            expanded=true;payload.max_tokens=16000;
-            progress('The answer reached its response limit. Retrying once with more room…');
-            continue;
-        }
-        if(data.stop_reason==='refusal') throw new Error('The research provider declined this request. No findings were saved.');
-        if(data.stop_reason==='max_tokens') throw new Error('Research still exceeded the response limit. No partial findings were saved. Try a more specific model.');
-        return parseResearch({...data,content:[...paused.filter(b=>b.type==='web_search_tool_result'),...(data.content || [])]});
+    for (const maxTokens of [8000, 16000]) {
+        const response = await sendOpenAIRequest({
+            apiKey: getAPIKey(), signal, payload: { ...payload, max_tokens: maxTokens }
+        });
+        if (!response.ok) throw new Error(`Product research failed (API ${response.status}). Check your OpenAI key and web-search access.`);
+        const data = await response.json();
+        if (data.incomplete_details?.reason !== 'max_output_tokens') return parseResearch(data);
+        if (maxTokens === 8000) progress('The answer reached its response limit. Retrying once with more room…');
     }
-    throw new Error('Research is taking too many continuations. No findings were saved. Please retry later.');
+    throw new Error('Research exceeded the response limit. Try a more specific model.');
 }
 
 export function mountEquipmentResearch(form, readState, accept) {

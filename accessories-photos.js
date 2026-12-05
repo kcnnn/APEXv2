@@ -383,7 +383,6 @@ async function analyzeAccessoryWithChatGPT(imageData, accessoryType) {
     }
 
     const apiKey = getAPIKey();
-    const workspaceId = getWorkspaceId();
     const { mediaType, base64Data } = parseDataUrl(imageData);
     
     const prompt = `Analyze this ${accessoryType.name} photo for roof inspection purposes. Please evaluate:
@@ -449,9 +448,8 @@ Please respond in JSON format with the following structure:
 }`;
 
     try {
-        const response = await sendAnthropicRequest({
+        const response = await sendOpenAIRequest({
             apiKey,
-            workspaceId,
             payload: {
                 model: API_CONFIG.MODEL,
                 max_tokens: API_CONFIG.MAX_TOKENS,
@@ -487,7 +485,7 @@ Please respond in JSON format with the following structure:
 
         // Parse the JSON response
         try {
-            if(data.stop_reason && data.stop_reason !== 'end_turn') throw new Error('Incomplete response');
+            if(data.status !== 'completed') throw new Error('Incomplete response');
             const analysis = JSON.parse(analysisText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
             if(!analysis || !['good','poor','needs_improvement'].includes(analysis.overallQuality) || !Number.isFinite(analysis.confidence) || analysis.confidence<0 || analysis.confidence>100 || typeof analysis.shouldRetake!=='boolean' || !Array.isArray(analysis.issues) || analysis.issues.some(i=>!i || typeof i.type!=='string' || typeof i.message!=='string') || !Array.isArray(analysis.recommendations) || analysis.recommendations.some(r=>typeof r!=='string')) throw new Error('Invalid response');
             return analysis;
@@ -496,7 +494,7 @@ Please respond in JSON format with the following structure:
         }
 
     } catch (error) {
-        console.error('Claude API Error:', error);
+        console.error('OpenAI API Error:', error);
         throw error;
     }
 }
@@ -517,7 +515,7 @@ function displayAnalysisUnavailable(message = 'AI analysis is unavailable.') {
     const explanation = document.createElement('p');
     explanation.textContent = 'No AI photo-quality, damage, or confidence assessment was recorded. Your photo is kept. A connection or API error does not mean the photo is bad.';
     const actions = document.createElement('div'); actions.className = 'ai-actions';
-    const settings = document.createElement('a'); settings.href = 'api-setup.html'; settings.className = 'action-btn secondary'; settings.textContent = 'Fix Claude API settings';
+    const settings = document.createElement('a'); settings.href = 'api-setup.html'; settings.className = 'action-btn secondary'; settings.textContent = 'Fix OpenAI API settings';
     const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'action-btn secondary'; retry.textContent = 'Retry analysis'; retry.onclick = () => { aiLoading.style.display = 'block'; aiResults.style.display = 'none'; analyzePhotoWithAI(); };
     const proceed = document.createElement('button'); proceed.type = 'button'; proceed.className = 'action-btn primary'; proceed.textContent = 'Continue without AI analysis'; proceed.onclick = proceedToNextAccessory;
     actions.append(settings, retry, proceed); container.append(heading, detail, explanation, actions); aiResults.append(container);
@@ -752,7 +750,7 @@ function proceedWithoutAPI() {
         prompt.remove();
     }
     
-    displayAnalysisUnavailable('AI analysis was skipped. Configure a Claude/Anthropic key to analyze this photo later.');
+    displayAnalysisUnavailable('AI analysis was skipped. Configure a OpenAI key to analyze this photo later.');
 }
 
 // Add CSS for AI analysis results

@@ -26,6 +26,10 @@ async function originalTransaction(key, value) {
     });
 }
 
+function normalizeGuidedPhotoLabel(label) {
+    return label.replace(/^Roof overview(?:\s+overview)+\b/i, 'Roof overview');
+}
+
 function readInspectionRecord() {
     try {
         const record = JSON.parse(localStorage.getItem(INSPECTION_STORE_KEY)) || {
@@ -44,6 +48,7 @@ function readInspectionRecord() {
         if (record.sectionStates.Ridge && !record.sectionStates.Shingles) record.sectionStates.Shingles = record.sectionStates.Ridge;
         delete record.sectionStates.Ridge;
         for(const photo of Object.values(record.photos || {})) {
+            if (typeof photo.guidedLabel === 'string') photo.guidedLabel = normalizeGuidedPhotoLabel(photo.guidedLabel);
             if(photo.hailSlopeId && photo.hailStep) {
                 const slope=record.notes?.hailSlopes?.find(s=>s.id===photo.hailSlopeId);
                 if(slope)photo.label=`${slope.name} · ${photo.hailStep}`;
@@ -183,6 +188,20 @@ window.InspectionStore = {
         pendingInspectionSaves.add(save);
         save.finally(() => pendingInspectionSaves.delete(save));
         return save;
+    },
+    labelGuidedPhotos(recordId, labels) {
+        const record = readInspectionRecord();
+        if (record.id !== recordId) return;
+        let changed = false;
+        for (const { id, revision, label: proposedLabel } of labels) {
+            const label = normalizeGuidedPhotoLabel(proposedLabel);
+            const photo = record.photos[id];
+            if (id.startsWith('guided-photo:') && photo?.revision === revision && photo.guidedLabel !== label) {
+                photo.guidedLabel = label;
+                changed = true;
+            }
+        }
+        if (changed) writeInspectionRecord(record);
     },
     async getPhoto(id) {
         const photo = readInspectionRecord().photos[id];

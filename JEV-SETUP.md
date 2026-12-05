@@ -2,13 +2,13 @@
 
 ## Equipment research
 
-Use **Identify & research equipment** in the field notebook. Select a label photo, check/correct the extracted manufacturer/model/serial, then select **Find manufacturer information**. This uses the existing Claude photo-analysis connection plus its native `web_search_20250305` tool (maximum four searches). No additional TypeSafe code is needed for this direct search path. Web search must be allowed in the Claude API organization; API failures are shown without fake fallback research.
+Use **Identify & research equipment** in the field notebook. Select a label photo, check/correct the extracted manufacturer/model/serial, then select **Find manufacturer information**. This uses the existing OpenAI photo-analysis connection and its native `web_search` tool. No additional TypeSafe code is needed for this direct search path. Web search must be allowed in the OpenAI API project; API failures are shown without fake fallback research.
 
 Only manufacturer/model are sent in the research request. The photo stays in the vision request; the serial, property address and claim notes are not included in the research request. Responses without real search-result blocks and native citations cannot be accepted as findings. Partial responses also fail closed. Manufacturer-authored sources and explicit model/suffix matching are requested, but citations alone do not prove the match: findings remain candidates until the inspector opens sources and confirms the match. No equipment age is inferred from serials.
 
 Choose the individual cited findings to include and confirm the model match, then **Add selected details to report**. Accepted research is saved separately from dictated notes and condition/damage fields, linked to the selected photo revision, and included in the inspection review/PDF and text-only claim notes with sources and timestamps. Nothing is automatically accepted. A new photo does not inherit another photo's accepted equipment research.
 
-Provider keys retain the app's existing configuration. Research uses Claude's web search directly, not a Jev browser worker; Jev is optional under **Advanced · Jev next-step suggestion**. No browser worker, permit research, carrier portal integration, or code-compliance determination is deployed.
+Provider keys retain the app's existing configuration. Research uses OpenAI web search directly, not a Jev browser worker; Jev is optional under **Advanced · Jev next-step suggestion**. No browser worker, permit research, carrier portal integration, or code-compliance determination is deployed.
 
 Verification: `tests/equipment-research.browser.cjs` covers synthetic label extraction, search payload, no serial in research, native citations, explicit acceptance, report and text output, reload preservation, no-source failure, URL validation and mobile width. These are mocked provider tests; live search availability and source quality require testing with the configured account after deployment.
 

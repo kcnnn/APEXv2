@@ -291,7 +291,6 @@ async function analyzeOverviewWithChatGPT(imageData, photoInfo) {
     }
 
     const apiKey = getAPIKey();
-    const workspaceId = getWorkspaceId();
     const { mediaType, base64Data } = parseDataUrl(imageData);
     
     const prompt = `Analyze this ${photoInfo.name} photo for roof inspection purposes. Please evaluate:
@@ -365,9 +364,8 @@ Please respond in JSON format with the following structure:
 }`;
 
     try {
-        const response = await sendAnthropicRequest({
+        const response = await sendOpenAIRequest({
             apiKey,
-            workspaceId,
             payload: {
                 model: API_CONFIG.MODEL,
                 max_tokens: API_CONFIG.MAX_TOKENS,
@@ -412,7 +410,7 @@ Please respond in JSON format with the following structure:
         }
 
     } catch (error) {
-        console.error('Claude API Error:', error);
+        console.error('OpenAI API Error:', error);
         throw error;
     }
 }

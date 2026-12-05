@@ -40,7 +40,7 @@ function requestHarness(response) {
         API_CONFIG: {MODEL: 'claude-sonnet-5'},
         resizeImageForAPI: async value => value,
         parseDataUrl: () => ({mediaType:'image/png',base64Data:'synthetic'}),
-        sendAnthropicRequest: async value => { request = value; return response; },
+        sendOpenAIRequest: async value => { request = value; return response; },
         getAITextContent: value => value.content[0].text
     };
     vm.runInNewContext(fs.readFileSync(require.resolve('../observation-extraction.js'), 'utf8'), context);

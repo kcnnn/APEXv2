@@ -1,54 +1,22 @@
-// API Configuration for Claude (Anthropic) Integration
-
-// API Configuration
+// Shared OpenAI configuration for the inspection tools.
 const API_CONFIG = {
-    // API key will be set by user through the setup page
-    API_KEY: '', // Will be populated from localStorage or user input
-    BASE_URL: 'https://api.anthropic.com/v1/messages',
-    MODEL: 'claude-sonnet-5', // Claude model with vision capabilities
-    // Hail inspections return structured observations plus a short audit trail.
-    // Leave enough room for valid JSON so it is not cut off mid-response.
+    BASE_URL: 'https://api.openai.com/v1/responses',
+    MODEL: 'gpt-4.1',
     MAX_TOKENS: 2000,
-    TEMPERATURE: 0.3,
-    ANTHROPIC_VERSION: '2023-06-01'
+    TEMPERATURE: 0.3
 };
 
-// Function to set API key (called when user provides it)
 function setAPIKey(apiKey) {
-    API_CONFIG.API_KEY = apiKey;
-    localStorage.setItem('claude_api_key', apiKey);
+    localStorage.setItem('chatgpt_api_key', apiKey);
 }
 
-// Store the optional Anthropic workspace that owns an organization-level key.
-function setWorkspaceId(workspaceId) {
-    const value = workspaceId.trim();
-    if (value) {
-        localStorage.setItem('anthropic_workspace_id', value);
-    } else {
-        localStorage.removeItem('anthropic_workspace_id');
-    }
-}
-
-// Function to get API key from localStorage
 function getAPIKey() {
-    return localStorage.getItem('claude_api_key') || localStorage.getItem('chatgpt_api_key') || API_CONFIG.API_KEY;
+    const key = localStorage.getItem('chatgpt_api_key') || '';
+    return /^sk-(?!ant-)/.test(key) ? key : '';
 }
-
-function getWorkspaceId() {
-    return localStorage.getItem('anthropic_workspace_id') || '';
-}
-
-// Initialize API key on load
-document.addEventListener('DOMContentLoaded', function() {
-    // Set the API key in localStorage if not already set
-    if (!localStorage.getItem('claude_api_key')) {
-        localStorage.setItem('claude_api_key', API_CONFIG.API_KEY);
-    }
-});
 
 function isAPIKeyConfigured() {
-    const key = getAPIKey();
-    return key && key.length > 0;
+    return Boolean(getAPIKey());
 }
 
 // Helper to split a base64 data URL into media type + raw base64 data
@@ -60,41 +28,39 @@ function parseDataUrl(dataUrl) {
     return { mediaType: match[1], base64Data: match[2] };
 }
 
-// Claude may return non-text blocks before its answer (for example, an
-// extended-thinking block). Read every text block rather than assuming index 0.
 function getAITextContent(responseData) {
-    return (responseData.content || [])
-        .filter(block => block?.type === 'text' && typeof block.text === 'string')
+    if (responseData.status !== 'completed') return '';
+    return (responseData.output || [])
+        .filter(item => item.type === 'message' && item.role === 'assistant')
+        .flatMap(item => item.content || [])
+        .filter(block => block.type === 'output_text' && typeof block.text === 'string')
         .map(block => block.text)
         .join('\n')
         .trim();
 }
 
-// Send requests directly from the browser using the key configured for this
-// browser profile.
-async function sendAnthropicRequest({ apiKey, workspaceId, payload, signal }) {
+async function sendOpenAIRequest({ apiKey, payload, signal }) {
+    const { messages, system, max_tokens, ...options } = payload;
+    const input = messages.map(({ role, content }) => ({
+        role,
+        content: Array.isArray(content) ? content.map(block => block.type === 'image'
+            ? { type: 'input_image', image_url: `data:${block.source.media_type};base64,${block.source.data}`, detail: 'high' }
+            : { type: 'input_text', text: block.text }) : content
+    }));
     return fetch(API_CONFIG.BASE_URL, {
         signal,
         method: 'POST',
-        headers: {
-            'x-api-key': apiKey,
-            'anthropic-version': API_CONFIG.ANTHROPIC_VERSION,
-            'anthropic-dangerous-direct-browser-access': 'true',
-            ...(workspaceId ? { 'anthropic-workspace-id': workspaceId } : {}),
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload)
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...options, input, instructions: system, max_output_tokens: max_tokens, store: false })
     });
 }
 
-// Function to make API call to Claude
 async function analyzePhotoWithChatGPT(imageData, elevationType) {
     if (!isAPIKeyConfigured()) {
-        throw new Error('API key not configured. Please provide your Claude API key.');
+        throw new Error('API key not configured. Please provide your OpenAI API key.');
     }
 
     const apiKey = getAPIKey();
-    const workspaceId = getWorkspaceId();
     const { mediaType, base64Data } = parseDataUrl(imageData);
     
     // Prepare the prompt for photo analysis
@@ -147,9 +113,8 @@ Please respond in JSON format with the following structure:
 Respond with ONLY the raw JSON object above and nothing else - no explanation, no markdown code fences, no additional text before or after it.`;
 
     try {
-        const response = await sendAnthropicRequest({
+        const response = await sendOpenAIRequest({
             apiKey,
-            workspaceId,
             payload: {
                 model: API_CONFIG.MODEL,
                 max_tokens: API_CONFIG.MAX_TOKENS,
@@ -193,7 +158,7 @@ Respond with ONLY the raw JSON object above and nothing else - no explanation, n
         }
 
     } catch (error) {
-        console.error('Claude API Error:', error);
+        console.error('OpenAI API Error:', error);
         throw error;
     }
 }
@@ -300,8 +265,6 @@ function resizeImageForAPI(imageData, maxWidth = 1024, maxHeight = 1024) {
 window.API_CONFIG = API_CONFIG;
 window.setAPIKey = setAPIKey;
 window.getAPIKey = getAPIKey;
-window.setWorkspaceId = setWorkspaceId;
-window.getWorkspaceId = getWorkspaceId;
 window.isAPIKeyConfigured = isAPIKeyConfigured;
 window.analyzePhotoWithChatGPT = analyzePhotoWithChatGPT;
 window.convertImageToBase64 = convertImageToBase64;

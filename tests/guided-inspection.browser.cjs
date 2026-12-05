@@ -1,0 +1,156 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+(async () => {
+    const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+    try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.addInitScript(() => {
+            localStorage.setItem('claude_api_key', 'sk-ant-legacy-test-key');
+            window.SpeechRecognition = class {
+                start() {}
+                stop() {
+                    this.onresult({ resultIndex: 0, results: [
+                        Object.assign([{ transcript: 'Downspout is painted, measures 3 inches, and has no visible damage.' }], { isFinal: true })
+                    ] });
+                    this.onend();
+                }
+            };
+        });
+
+        let photoRequests = 0;
+        let rejectStageRequest = false;
+        await page.route('https://api.openai.com/v1/responses', async route => {
+            const { input, instructions, model, store } = route.request().postDataJSON();
+            assert.equal(model, 'gpt-4.1');
+            assert.equal(store, false);
+            assert.match(instructions, /A lifted edge or exposed underside alone does not show a loose shingle/);
+            assert.equal(route.request().headers().authorization, 'Bearer sk-proj-synthetic-test-key');
+            const [first] = input[0].content;
+            let result;
+            if (first.type === 'input_image') {
+                assert.match(first.image_url, /^data:image\/jpeg;base64,/);
+                const measurement = ++photoRequests === 3;
+                result = { summary: measurement ? 'Close-up with readable ruler.' : photoRequests === 2 ? 'Window close-up.' : 'Overview with visible downspout.',
+                    downspoutVisible: true, downspoutMeasurementVisible: measurement };
+            } else {
+                assert.match(instructions, /omit any loose-shingle or repair follow-up based on that lift/);
+                const { notes, photos } = JSON.parse(first.text);
+                const hasMeasurement = photos.some(photo => photo.downspoutMeasurementVisible);
+                result = { labels: photos.map(({ photo }) => ({ photo, subject: ['overview', 'window close-up', 'downspout measurement'][photo - 1] })),
+                    downspoutPhotoChecks: hasMeasurement || notes.includes('Fallback')
+                        ? [] : ['Photograph the downspout with a readable tape measure.'],
+                    checks: !notes.includes('painted') ? ['Record whether the downspout is painted.'] : [] };
+                if (rejectStageRequest) {
+                    await route.fulfill({ status: 503, body: '{}' });
+                    return;
+                }
+            }
+            await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify(result) }] }] } });
+        });
+        const baseURL = process.env.APEX_TEST_URL || 'http://127.0.0.1:8000';
+        await page.goto(`${baseURL}/inspection-workspace.html`);
+        await page.getByRole('link', { name: 'Configure OpenAI' }).click();
+        await page.getByRole('heading', { name: 'OpenAI API Key Setup' }).waitFor();
+        await page.locator('#apiKey').fill('sk-ant-rejected');
+        await page.locator('#saveApiKeyButton').click();
+        await page.getByText('Enter an OpenAI API key beginning with sk-.', { exact: true }).waitFor();
+        await page.locator('#apiKey').fill('sk-proj-synthetic-test-key');
+        await page.locator('#saveApiKeyButton').click();
+        await page.waitForURL(`${baseURL}/inspection-workspace.html`);
+        const locator = id => page.locator(`#guided${id}`);
+        const title = () => locator('Title').innerText();
+        const waitFor = message => locator('Status').getByText(message, { exact: false }).waitFor();
+        const png = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]);
+        const file = name => ({ name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+
+        assert.equal(await title(), 'Front elevation');
+        await locator('Enable').click();
+        await locator('Camera').click();
+        await locator('Shutter').click();
+        await locator('CaptureStatus').getByText('1 photo taken and saved.', { exact: true }).waitFor();
+        await locator('Shutter').click();
+        await locator('CaptureStatus').getByText('2 photos taken and saved.', { exact: true }).waitFor();
+        await locator('Done').click();
+        await waitFor('then dictate or type');
+        assert.equal(photoRequests, 0);
+        await locator('Notes').fill('Front elevation. No damage noted to the windows.');
+        await waitFor('Suggested follow-ups');
+        assert.match(await locator('Photos').innerText(), /Front elevation overview/);
+        assert.match(await locator('Photos').innerText(), /Front elevation window close-up/);
+        assert.deepEqual(await locator('Checks').locator('li').allTextContents(), [
+            'Photograph the downspout with a readable tape measure.',
+            'Record whether the downspout is painted.'
+        ]);
+        await locator('Notes').fill('Front elevation. Fallback test.');
+        await locator('Checks').getByText('Take a downspout close-up with a readable tape measure.', { exact: true }).waitFor();
+        assert.equal(await locator('Checks').locator('li').count(), 2);
+        await page.setViewportSize({ width: 320, height: 700 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await locator('Next').click();
+        assert.equal(await title(), 'Right elevation');
+        await locator('UploadInput').setInputFiles({ name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('invalid image') });
+        await locator('CaptureStatus').getByText('This file is not a supported image.', { exact: false }).waitFor();
+        await locator('Mic').click();
+        await locator('Next').click();
+        assert.equal(await title(), 'Rear elevation');
+        await locator('Back').click();
+        assert.match(await locator('Notes').inputValue(), /3 inches/);
+        await locator('Next').click();
+        assert.equal(await title(), 'Rear elevation');
+        await locator('Back').click();
+        await locator('Back').click();
+        assert.equal(await title(), 'Front elevation');
+        await waitFor('Suggested follow-ups');
+        assert.equal(await locator('Checks').locator('li').count(), 2);
+
+        await locator('UploadInput').setInputFiles(file('measurement.png'));
+        await locator('Checks').getByText('Record whether the downspout is painted.').waitFor();
+        await locator('Mic').click();
+        rejectStageRequest = true;
+        await locator('Mic').click();
+        await waitFor('HTTP 503');
+        assert.equal(await title(), 'Front elevation');
+        rejectStageRequest = false;
+        await locator('Retry').click();
+        await waitFor('No follow-ups flagged');
+        assert.equal(photoRequests, 3);
+        await locator('Next').click();
+        assert.equal(await title(), 'Right elevation');
+        assert.equal(await locator('Photos').locator('li').count(), 0);
+        await page.reload();
+        assert.equal(await title(), 'Right elevation');
+        await locator('Back').click();
+        assert.equal(await locator('Photos').locator('li').count(), 3);
+        assert.match(await locator('Notes').inputValue(), /3 inches/);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await page.goto(new URL('inspection-review.html', page.url()).href);
+        assert.match(await page.locator('#reviewContent').innerText(), /3 inches/);
+        assert.match(await page.locator('#reviewContent').innerText(), /Front elevation downspout measurement/);
+        await page.evaluate(async png => {
+            const data = `data:image/png;base64,${png}`;
+            for (const id of ['guided-photo:roof-new', 'guided-photo:roof-old']) {
+                await InspectionStore.recordPhoto('Roof overview', 'Roof photo', data, { id });
+            }
+            const id = 'guided-photo:roof-new';
+            const record = InspectionStore.get();
+            InspectionStore.labelGuidedPhotos(record.id, [{
+                id, revision: record.photos[id].revision, label: 'Roof overview overview'
+            }]);
+            const saved = InspectionStore.get();
+            saved.photos['guided-photo:roof-old'].guidedLabel = 'Roof overview overview';
+            await InspectionStore.activateRestoredRecord(saved, [], JSON.stringify(InspectionStore.get()));
+            InspectionStore.note('guidedStage', 'roof');
+        }, png);
+        await page.goto(new URL('inspection-workspace.html', page.url()).href);
+        assert.deepEqual(await locator('Photos').locator('figcaption').allTextContents(), ['Roof overview', 'Roof overview']);
+        await page.goto(new URL('inspection-review.html', page.url()).href);
+        assert.equal(await page.getByRole('heading', { level: 3, name: 'Roof overview', exact: true }).count(), 2);
+        assert.deepEqual(errors, []);
+        console.log('Guided inspection capture, advisory checks, retry, resumption and reporting passed.');
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -4,7 +4,7 @@ export async function readEquipmentLabel(photo, signal) {
     const resized = await resizeImageForAPI(photo, 2000, 2000);
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
     const {mediaType, base64Data} = parseDataUrl(resized);
-    const response = await sendAnthropicRequest({apiKey:getAPIKey(), workspaceId:getWorkspaceId(), signal, payload:{
+    const response = await sendOpenAIRequest({apiKey:getAPIKey(), signal, payload:{
         model:API_CONFIG.MODEL, max_tokens:2000,
         messages:[{role:'user',content:[
             {type:'image',source:{type:'base64',media_type:mediaType,data:base64Data}},

@@ -39,12 +39,12 @@ Navigate to `http://localhost:8000`
 ### 4. Configure API Key
 - Click "START" on the home page
 - You'll be redirected to the API setup page
-- Enter your ChatGPT API key
+- Enter your OpenAI API key
 - The key is stored locally in your browser
 
 ## API Key Setup
 
-**Important**: You need a ChatGPT API key to use AI features:
+**Important**: You need a OpenAI API key to use AI features:
 
 1. Visit [OpenAI API](https://platform.openai.com/api-keys)
 2. Create a new API key
@@ -84,7 +84,7 @@ Navigate to `http://localhost:8000`
 - API keys are stored locally in browser localStorage
 - No sensitive data is sent to external servers
 - All processing happens client-side
-- API keys are never logged or transmitted
+- The browser sends the key directly to OpenAI to authenticate requests
 
 ## Browser Compatibility
 

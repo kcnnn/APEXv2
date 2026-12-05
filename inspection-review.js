@@ -1,6 +1,7 @@
 function renderInspectionReview() {
     const record = InspectionStore.get();
     const { escape, narrative, sections } = InspectionField;
+    const photoLabel = photo => photo.guidedLabel || photo.label;
     const photos = Object.entries(record.photos || {});
     const notes = Object.values(record.observations || {});
     const absences = Object.values(record.absences || {});
@@ -18,11 +19,14 @@ function renderInspectionReview() {
         }
         const sectionNotes = notes.filter(note => note.section === section);
         const sectionAbsences = absences.filter(item => item.section === section);
-        const missing = expected.filter(label => label !== 'Brittle test' && !sectionPhotos.some(([, p]) => p.label === label) && !sectionAbsences.some(a => a.label.toLowerCase() === label.toLowerCase()));
+        const missing = expected.filter(label => label !== 'Brittle test' &&
+            !sectionPhotos.some(([, photo]) => photo.label === label ||
+                (section === 'Elevations' && photo.guidedLabel?.toLowerCase() === `${label.toLowerCase()} overview`)) &&
+            !sectionAbsences.some(item => item.label.toLowerCase() === label.toLowerCase()));
         return `<section class="review-section"><div class="review-heading"><h2>${escape(section)}</h2><a class="review-edit" href="${url}">Open section ↗</a></div><p class="muted">Documentation: ${escape(InspectionField.sectionProgress(record, section))}</p>
             ${missing.length ? `<p class="review-missing">No photo recorded: ${missing.map(escape).join(', ')}.</p>` : ''}
-            <div class="review-grid">${sectionPhotos.map(([id, photo]) => `<article class="review-photo">${photo.thumbnail ? `<button type="button" class="review-image" data-open-photo="${escape(id)}"><img src="${escape(photo.thumbnail)}" data-photo="${escape(id)}" alt="${escape(photo.label)}"></button>` : '<p>Photo preview unavailable</p>'}<h3>${escape(photo.label)}</h3><p>Recorded ${new Date(photo.capturedAt).toLocaleString()}</p><p>${photo.storageStatus === 'failed' ? 'Original save failed' : photo.originalKey ? 'Original stored on this device' : 'Legacy thumbnail only'}</p>${deleteControl('photos',id,photo.label)}</article>`).join('')}${sectionAbsences.map(item => `<article class="review-absence"><h3>${escape(item.label)}</h3><p>${escape(item.note)}</p></article>`).join('')}</div>
-            ${sectionNotes.map(note => `<article class="review-note"><span class="eyebrow">INSPECTOR OBSERVATION${note.dictated ? ' · DICTATED TEXT INCLUDED' : ''}</span><p>${escape(narrative(note))}</p>${note.photoId ? `<small>Linked photo: ${escape(record.photos[note.photoId]?.label || 'No longer in record')}</small>` : ''}<p class="muted">Updated ${new Date(note.updatedAt).toLocaleString()}</p>${deleteControl('observations',note.id,note.location || note.component || 'Inspection note')}</article>`).join('')}
+            <div class="review-grid">${sectionPhotos.map(([id, photo]) => `<article class="review-photo">${photo.thumbnail ? `<button type="button" class="review-image" data-open-photo="${escape(id)}"><img src="${escape(photo.thumbnail)}" data-photo="${escape(id)}" alt="${escape(photoLabel(photo))}"></button>` : '<p>Photo preview unavailable</p>'}<h3>${escape(photoLabel(photo))}</h3><p>Recorded ${new Date(photo.capturedAt).toLocaleString()}</p><p>${photo.storageStatus === 'failed' ? 'Original save failed' : photo.originalKey ? 'Original stored on this device' : 'Legacy thumbnail only'}</p>${deleteControl('photos',id,photoLabel(photo))}</article>`).join('')}${sectionAbsences.map(item => `<article class="review-absence"><h3>${escape(item.label)}</h3><p>${escape(item.note)}</p></article>`).join('')}</div>
+            ${sectionNotes.map(note => `<article class="review-note"><span class="eyebrow">INSPECTOR OBSERVATION${note.dictated ? ' · DICTATED TEXT INCLUDED' : ''}</span><p>${escape(narrative(note))}</p>${note.photoId ? `<small>Linked photo: ${escape(photoLabel(record.photos[note.photoId] || {}) || 'No longer in record')}</small>` : ''}<p class="muted">Updated ${new Date(note.updatedAt).toLocaleString()}</p>${deleteControl('observations',note.id,note.location || note.component || 'Inspection note')}</article>`).join('')}
             ${sectionNotes.filter(note => note.equipmentResearch).map(note => {
                 const equipment=note.equipmentResearch;
                 return `<article class="review-note"><span class="eyebrow">ACCEPTED EQUIPMENT RESEARCH · ${escape(note.location || '')}</span><p>Label identifiers checked by inspector: ${escape(equipment.manufacturer || 'Brand unspecified')} · Model ${escape(equipment.model)} · Serial ${escape(equipment.serial || 'not recorded')}</p>${equipment.findings.map(finding=>`<p>${escape(finding.text)}</p>${finding.sources.map(source=>{let safe=false;try{const u=new URL(source.url);safe=u.protocol==='https:'&&!u.username&&!u.password;}catch{}return safe?`<p>Source: <a href="${escape(source.url)}" target="_blank" rel="noopener noreferrer">${escape(source.title)}</a> · ${escape(source.url)}</p>`:'';}).join('')}`).join('')}<small>Researched ${escape(equipment.retrievedAt)} · Accepted ${escape(equipment.acceptedAt)}</small></article>`;
@@ -31,7 +35,7 @@ function renderInspectionReview() {
                 const r=note.accessoryResearch,labels={possible:'Possible match — not confirmed',confirmed:'Model confirmed by inspector',unidentified:'Unidentified — research inconclusive'};
                 return `<article class="review-note"><span class="eyebrow">ROOF ACCESSORY RESEARCH</span><p>${escape(labels[r.matchStatus] || labels.unidentified)}${r.model?` · ${escape(r.model)}`:''}</p><p>${escape(r.evidence || 'No additional identification evidence recorded.')}</p><p>Identification does not establish replacement compatibility.</p>${r.findings.map(f=>`<p>${escape(f.text)}</p>${f.sources.map(s=>{let safe=false;try{const u=new URL(s.url);safe=u.protocol==='https:'&&!u.username&&!u.password;}catch{}return safe?`<p>Source: <a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.title)}</a></p>`:'';}).join('')}`).join('')}<small>Researched ${escape(r.retrievedAt)} · Accepted ${escape(r.acceptedAt)}</small></article>`;
             }).join('')}
-            ${sectionNotes.filter(note => note.aiReview).map(note => `<article class="review-note"><span class="eyebrow">AI PHOTO REVIEW · ${escape(note.location || '')} · ${escape(note.component || '')}</span><p>${escape(note.aiReview.status.replaceAll('_', ' '))}: ${escape(note.aiReview.summary)}</p><ul>${note.aiReview.checks.map(item => `<li>${escape(item)}</li>`).join('')}</ul><small>Linked photo: ${escape(record.photos[note.photoId]?.label || 'No longer in record')}</small></article>`).join('')}
+            ${sectionNotes.filter(note => note.aiReview).map(note => `<article class="review-note"><span class="eyebrow">AI PHOTO REVIEW · ${escape(note.location || '')} · ${escape(note.component || '')}</span><p>${escape(note.aiReview.status.replaceAll('_', ' '))}: ${escape(note.aiReview.summary)}</p><ul>${note.aiReview.checks.map(item => `<li>${escape(item)}</li>`).join('')}</ul><small>Linked photo: ${escape(photoLabel(record.photos[note.photoId] || {}) || 'No longer in record')}</small></article>`).join('')}
             ${section === 'Interview' && record.notes.insuredInterview?.damageNotes ? `<article class="review-note"><h3>Insured discussion</h3><p>${escape(record.notes.insuredInterview.damageNotes)}</p></article>` : ''}
             ${!sectionPhotos.length && !sectionNotes.length && !sectionAbsences.length ? '<p class="muted">Nothing recorded in this section yet.</p>' : ''}</section>`;
     }).join('');
@@ -161,7 +165,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let original; try { original = await InspectionStore.getPhoto(id); } catch { /* Show available thumbnail. */ }
         document.getElementById('reviewFullPhoto').src = original || photo.thumbnail;
         document.getElementById('reviewFullPhoto').alt = photo.label;
-        document.getElementById('reviewPhotoCaption').textContent = `${photo.label}${original ? '' : ' — original unavailable; thumbnail only'}`;
+        document.getElementById('reviewPhotoCaption').textContent = `${photo.guidedLabel || photo.label}${original ? '' : ' — original unavailable; thumbnail only'}`;
         dialog.showModal();
     });
     document.getElementById('reviewPrint').addEventListener('click', async event => {

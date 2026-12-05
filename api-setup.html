@@ -12,7 +12,7 @@
     <div class="container">
         <header class="header">
             <h1 class="title">API Configuration</h1>
-            <p class="subtitle">Set up Claude API for AI photo analysis</p>
+            <p class="subtitle">Set up OpenAI API for AI photo analysis</p>
         </header>
         
         <main class="main-content">
@@ -20,32 +20,24 @@
                 <div class="setup-card">
                     <div class="setup-header">
                         <div class="setup-icon">🔑</div>
-                        <h2>Claude API Key Setup</h2>
+                        <h2>OpenAI API Key Setup</h2>
                     </div>
                     
                     <div class="setup-content">
                         <p class="setup-description">
-                            To enable AI-powered photo analysis, you need to provide your Claude API key. 
-                            This key will be stored locally in your browser and used to analyze photos for quality issues.
+                            To enable AI-powered photo analysis, you need to provide your OpenAI API key.
+                            This key will be stored locally in your browser and used to label photos, check inspection notes, and identify missing evidence.
                         </p>
                         
                         <div class="api-form">
                             <div class="form-group">
-                                <label for="apiKey">Claude (Anthropic) API Key:</label>
-                                <input type="password" id="apiKey" placeholder="sk-ant-..." class="api-input">
+                                <label for="apiKey">OpenAI API Key:</label>
+                                <input type="password" id="apiKey" placeholder="sk-proj-..." class="api-input">
                                 <small class="form-help">
-                                    Your API key is stored locally and never sent to our servers.
+                                    APEX stores this key in this browser and sends it directly to OpenAI with AI requests.
                                 </small>
                             </div>
 
-                            <div class="form-group">
-                                <label for="workspaceId">Anthropic Workspace ID (required for organization-level keys):</label>
-                                <input type="text" id="workspaceId" placeholder="Your workspace ID" class="api-input" autocomplete="off">
-                                <small class="form-help">
-                                    Find this ID in your Anthropic Console workspace settings. Leave it blank only when your API key is already scoped to a workspace.
-                                </small>
-                            </div>
-                            
                             <div class="form-actions">
                                 <button class="action-btn secondary" onclick="skipSetup()">
                                     <span class="btn-icon">⏭️</span>
@@ -61,16 +53,11 @@
                         <div class="setup-info">
                             <h3>How to get your API key:</h3>
                             <ol>
-                                <li>Visit <a href="https://console.anthropic.com/settings/keys" target="_blank">Anthropic Console API Keys</a></li>
-                                <li>Sign in to your Anthropic account</li>
+                                <li>Visit <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API Keys</a></li>
+                                <li>Sign in to your OpenAI account</li>
                                 <li>Click "Create Key"</li>
                                 <li>Copy the key and paste it above</li>
                             </ol>
-                            
-                            <div class="security-note">
-                                <strong>🔒 Security Note:</strong> Your API key is stored locally in your browser's storage. 
-                                It's never transmitted to our servers and is only used to communicate directly with Anthropic's API.
-                            </div>
                         </div>
                     </div>
                 </div>
@@ -100,7 +87,7 @@
         </main>
     </div>
     
-    <script src="api-config.js?v=7"></script>
+    <script src="api-config.js?v=9"></script>
     <script>
         // Check if API key is already configured
         document.addEventListener('DOMContentLoaded', function() {
@@ -112,35 +99,39 @@
         
         function saveAPIKey() {
             const apiKey = document.getElementById('apiKey').value.trim();
-            const workspaceId = document.getElementById('workspaceId').value.trim();
             
             if (!apiKey) {
                 showError('Please enter your API key');
                 return;
             }
             
-            if (!apiKey.startsWith('sk-')) {
-                showError('API key should start with "sk-"');
+            if (!/^sk-(?!ant-)[A-Za-z0-9_-]+$/.test(apiKey)) {
+                showError('Enter an OpenAI API key beginning with sk-.');
                 return;
             }
             
             try {
                 setAPIKey(apiKey);
-                setWorkspaceId(workspaceId);
                 showAPIKeyStatus('saved');
                 
                 // Redirect to elevation photos after a short delay
                 setTimeout(() => {
-                    window.location.href = 'elevation-photos.html';
+                    window.location.href = setupDestination();
                 }, 2000);
             } catch (error) {
                 showError('Failed to save API key: ' + error.message);
             }
         }
         
+        function setupDestination() {
+            return new URLSearchParams(location.search).get('return') === 'inspection-workspace.html'
+                ? 'inspection-workspace.html'
+                : 'elevation-photos.html';
+        }
+
         function skipSetup() {
             // Redirect to elevation photos without API key
-            window.location.href = 'elevation-photos.html';
+            window.location.href = setupDestination();
         }
         
         function showAPIKeyStatus(status) {
@@ -164,7 +155,6 @@
                 apiInput.style.background = '#edf5ee';
                 apiInput.style.color = '#1565c0';
                 document.getElementById('saveApiKeyButton').innerHTML = '<span class="btn-icon">🔄</span> Replace API Key';
-                document.getElementById('workspaceId').value = getWorkspaceId();
                 
                 // Show configured message
                 const configuredMsg = document.createElement('div');
@@ -183,7 +173,8 @@
             
             const errorMsg = document.createElement('div');
             errorMsg.className = 'error-message';
-            errorMsg.innerHTML = '❌ ' + message;
+            errorMsg.setAttribute('role', 'alert');
+            errorMsg.textContent = message;
             errorMsg.style.color = '#d32f2f';
             errorMsg.style.marginTop = '0.5rem';
             errorMsg.style.fontSize = '0.9rem';

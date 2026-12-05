@@ -508,7 +508,6 @@ function sleep(ms) {
 
 async function generateDetailedReport(interviewData) {
     const apiKey = getAPIKey();
-    const workspaceId = getWorkspaceId();
     
     // Collect all inspection data
     const inspectionData = {
@@ -605,9 +604,8 @@ Please generate a professional, detailed roof inspection report that includes:
 Format the report professionally with clear sections, bullet points, and actionable recommendations.`;
 
     try {
-        const response = await sendAnthropicRequest({
+        const response = await sendOpenAIRequest({
             apiKey,
-            workspaceId,
             payload: {
                 model: API_CONFIG.MODEL,
                 max_tokens: 2000,
@@ -633,7 +631,7 @@ Format the report professionally with clear sections, bullet points, and actiona
         return report;
 
     } catch (error) {
-        console.error('Claude API Error:', error);
+        console.error('OpenAI API Error:', error);
         throw error;
     }
 }
