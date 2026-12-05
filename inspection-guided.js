@@ -99,6 +99,7 @@ ui.Photos.addEventListener('click', async event => {
     const label = photo.guidedLabel || photo.label;
     viewedPhotoButton = button;
     ui.PhotoCaption.textContent = label;
+    ui.PhotoError.textContent = '';
     ui.FullPhoto.src = photo.thumbnail;
     ui.PhotoViewer.showModal();
 
@@ -110,12 +111,35 @@ ui.Photos.addEventListener('click', async event => {
 });
 
 ui.PhotoClose.onclick = () => ui.PhotoViewer.close();
+ui.PhotoDelete.onclick = () => {
+    const id = viewedPhotoButton?.dataset.photoId;
+    if (!id) return;
+    try {
+        ui.PhotoUndo.dataset.token = store.deleteReviewItem('photos', id);
+        ui.PhotoUndo.hidden = false;
+        ui.PhotoNotice.textContent = 'Photo deleted.';
+        ui.PhotoViewer.close();
+    } catch (error) {
+        ui.PhotoError.textContent = error.message;
+    }
+};
+ui.PhotoUndo.onclick = () => {
+    try {
+        store.restoreReviewItem(ui.PhotoUndo.dataset.token);
+        delete ui.PhotoUndo.dataset.token;
+        ui.PhotoUndo.hidden = true;
+        ui.PhotoNotice.textContent = 'Photo restored.';
+        ui.PhotoNotice.focus();
+    } catch (error) {
+        ui.PhotoNotice.textContent = error.message;
+    }
+};
 ui.PhotoViewer.addEventListener('close', () => {
     ui.FullPhoto.removeAttribute('src');
     if (viewedPhotoButton && !viewedPhotoButton.isConnected) {
         const replacement = [...ui.Photos.querySelectorAll('button[data-photo-id]')]
             .find(button => button.dataset.photoId === viewedPhotoButton.dataset.photoId);
-        (replacement || ui.Title).focus();
+        (replacement || (ui.PhotoUndo.hidden ? ui.Title : ui.PhotoUndo)).focus();
     }
     viewedPhotoButton = undefined;
 });

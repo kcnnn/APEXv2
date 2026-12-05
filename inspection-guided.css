@@ -32,3 +32,7 @@
 .guided-viewer-bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
 .guided-viewer-bar h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 #guidedFullPhoto { display: block; width: 100%; max-height: 76dvh; object-fit: contain; }
+
+.guided-viewer-actions { margin-top: .75rem; }
+#guidedPhotoDelete { color: #b7111a; }
+#guidedPhotoError { color: #8c151b; }

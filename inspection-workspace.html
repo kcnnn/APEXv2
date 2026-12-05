@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inspection workspace | APEX</title><link rel="stylesheet" href="inspection-field.css"><link rel="stylesheet" href="inspection-guided.css?v=2"></head>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inspection workspace | APEX</title><link rel="stylesheet" href="inspection-field.css"><link rel="stylesheet" href="inspection-guided.css?v=3"></head>
 <body class="field-page"><main id="fieldWorkspace" class="field-shell">
     <header class="field-header"><a class="field-brand" href="index.html">APEX<span>FIELD WORKSPACE</span></a><div class="field-actions"><a class="field-button" href="inspection-review.html">Review record ↗</a></div></header>
     <section id="guidedInspection" class="guided-inspection" aria-labelledby="guidedTitle">
@@ -21,6 +21,10 @@
             </div>
         </section>
         <p id="guidedCaptureStatus" role="status"></p>
+        <div class="guided-actions">
+            <p id="guidedPhotoNotice" role="status" tabindex="-1"></p>
+            <button type="button" class="field-button" id="guidedPhotoUndo" hidden>Undo delete</button>
+        </div>
         <ul id="guidedPhotos" aria-label="Stage photos"></ul>
         <dialog id="guidedPhotoViewer" aria-labelledby="guidedPhotoCaption">
             <div class="guided-viewer-bar">
@@ -28,6 +32,10 @@
                 <button type="button" class="field-button" id="guidedPhotoClose" autofocus>Close</button>
             </div>
             <img id="guidedFullPhoto" alt="">
+            <div class="guided-viewer-actions">
+                <button type="button" class="field-button" id="guidedPhotoDelete">Delete photo</button>
+                <p id="guidedPhotoError" role="alert"></p>
+            </div>
         </dialog>
         <label class="guided-note">Stage notes<textarea id="guidedNotes" rows="4" maxlength="12000" placeholder="After taking photos, describe what you saw, including measurements and condition."></textarea></label>
         <p id="guidedMicStatus" role="status"></p>
@@ -54,4 +62,4 @@
     <section class="field-notes-list"><div class="field-section-heading"><h2>Saved observations</h2><button id="fieldExport" class="field-button">Export notes JSON</button></div><div id="fieldSavedNotes"></div></section>
     <footer class="field-help">Review status is set by the inspector. Capturing a photo does not automatically mark a section reviewed. Notes export does not include original photos.</footer>
     </details>
-</main><script src="inspection-store.js?v=2"></script><script src="api-config.js?v=9"></script><script src="observation-extraction.js"></script><script src="inspection-field.js"></script><script type="module" src="inspection-guided.js?v=4"></script></body></html>
+</main><script src="inspection-store.js?v=2"></script><script src="api-config.js?v=9"></script><script src="observation-extraction.js"></script><script src="inspection-field.js"></script><script type="module" src="inspection-guided.js?v=5"></script></body></html>
