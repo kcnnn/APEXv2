@@ -19,7 +19,7 @@ function check(report,review,reportHash,sourceHashes){
  }
  return issues;
 }
-const sources=['observation-extraction.js','jev-photo-context.js','accessory-research.js'];
+const sources=['observation-extraction.js','equipment-photo-reader.js','accessory-research.js'];
 if(require.main===module){
  try{
   const [reportPath,reviewPath]=process.argv.slice(2);

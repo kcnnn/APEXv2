@@ -1,4 +1,4 @@
-import {readEquipmentLabel} from './jev-photo-context.js';
+import {readEquipmentLabel} from './equipment-photo-reader.js';
 
 export function sourceURL(value) {
     try {const url=new URL(value);return url.protocol==='https:' && !url.username && !url.password ? url.href : null;} catch {return null;}

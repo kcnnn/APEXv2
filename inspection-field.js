@@ -486,9 +486,6 @@
         })).catch(() => {
             document.getElementById('fieldSaveStatus').textContent = 'Equipment research could not load. Refresh to retry; photo capture is still available.';
         });
-        import('./jev-assistant.js').then(({mountJevAssistant}) => mountJevAssistant(form, readForm)).catch(() => {
-            // The optional integration must never block capture or note saving.
-        });
         import('./accessory-research.js').then(({mountAccessoryResearch})=>mountAccessoryResearch(form,readForm,research=>{
             if(filling || capturing || listening)throw new Error('Finish dictation or photo analysis before saving research.');
             if(!form.reportValidity())throw new Error('Add the observation location before saving research.');

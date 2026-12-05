@@ -22,7 +22,7 @@ const {chromium}=require('playwright');
    const result=await page.evaluate(async({kind,note,section,photoData,purpose,brittlePhase,comparisons})=>{
     const c=new AbortController(),timer=setTimeout(()=>c.abort(),90000);
     try{
-     if(kind==='label')return await (await import('./jev-photo-context.js')).readEquipmentLabel(photoData,c.signal);
+     if(kind==='label')return await (await import('./equipment-photo-reader.js')).readEquipmentLabel(photoData,c.signal);
      if(kind==='accessory')return await (await import('./accessory-research.js')).describeAccessory(photoData,c.signal);
      return await Promise.race([ObservationExtraction.extract(note,InspectionField.componentsBySection,section,photoData,false,{purpose,brittlePhase,comparisons}),new Promise((_,reject)=>c.signal.addEventListener('abort',()=>reject(new Error('Timeout')),{once:true}))]);
     }catch(e){return {error:String(e.message).replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]')};}finally{clearTimeout(timer);}
