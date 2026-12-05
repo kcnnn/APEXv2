@@ -66,14 +66,20 @@ function evidence() {
 }
 
 function renderPhotos() {
-    ui.Photos.replaceChildren(...evidence().photos.map(([, photo], index) => {
+    ui.Photos.replaceChildren(...evidence().photos.map(([id, photo], index) => {
         const item = document.createElement('li');
         const figure = document.createElement('figure');
         if (photo.thumbnail) {
             const image = document.createElement('img');
             image.src = photo.thumbnail;
-            image.alt = photo.guidedLabel || photo.label;
-            figure.append(image);
+            image.alt = '';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'guided-thumbnail';
+            button.dataset.photoId = id;
+            button.setAttribute('aria-label', `Enlarge ${photo.guidedLabel || `photo ${index + 1}`}`);
+            button.append(image);
+            figure.append(button);
         }
         const caption = document.createElement('figcaption');
         caption.textContent = `${photo.guidedLabel || `Photo ${index + 1}`}${photo.storageStatus === 'failed' ? ' · save failed' : ''}`;
@@ -82,6 +88,37 @@ function renderPhotos() {
         return item;
     }));
 }
+
+let viewedPhotoButton;
+ui.Photos.addEventListener('click', async event => {
+    const button = event.target.closest('button[data-photo-id]');
+    const id = button?.dataset.photoId;
+    const photo = store.get().photos[id];
+    if (!photo?.thumbnail || ui.PhotoViewer.open) return;
+
+    const label = photo.guidedLabel || photo.label;
+    viewedPhotoButton = button;
+    ui.PhotoCaption.textContent = label;
+    ui.FullPhoto.src = photo.thumbnail;
+    ui.PhotoViewer.showModal();
+
+    let original;
+    try { original = await store.getPhoto(id); } catch { /* Keep the available thumbnail. */ }
+    if (!ui.PhotoViewer.open || viewedPhotoButton !== button) return;
+    if (original) ui.FullPhoto.src = original;
+    else ui.PhotoCaption.textContent = `${label} · Thumbnail only`;
+});
+
+ui.PhotoClose.onclick = () => ui.PhotoViewer.close();
+ui.PhotoViewer.addEventListener('close', () => {
+    ui.FullPhoto.removeAttribute('src');
+    if (viewedPhotoButton && !viewedPhotoButton.isConnected) {
+        const replacement = [...ui.Photos.querySelectorAll('button[data-photo-id]')]
+            .find(button => button.dataset.photoId === viewedPhotoButton.dataset.photoId);
+        (replacement || ui.Title).focus();
+    }
+    viewedPhotoButton = undefined;
+});
 
 function show(message, checks = [], retry = false) {
     ui.Status.textContent = message;
@@ -278,7 +315,7 @@ function scheduleCheck(delay = 1000) {
 
 function displayReview(review) {
     if (review.error) show(review.error, [], true);
-    else if (review.checks.length) show('Suggested follow-ups', review.checks);
+    else if (review.checks.length) show('', review.checks);
     else show('No follow-ups flagged.');
 }
 

@@ -25,3 +25,10 @@
 .guided-camera { margin-block: 1rem; }
 .guided-camera video { display: block; width: 100%; max-height: 55dvh; background: #242629; border-radius: .6rem; margin-bottom: .65rem; }
 #guidedPhotos figcaption { max-width: 9rem; overflow-wrap: anywhere; }
+
+.guided-thumbnail { display: block; border: 0; padding: 0; border-radius: .4rem; background: transparent; cursor: zoom-in; }
+#guidedPhotoViewer { box-sizing: border-box; width: min(62rem, calc(100vw - 1.5rem)); max-width: none; max-height: 94dvh; padding: .75rem; border: 0; border-radius: .75rem; }
+#guidedPhotoViewer::backdrop { background: #000b; }
+.guided-viewer-bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+.guided-viewer-bar h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+#guidedFullPhoto { display: block; width: 100%; max-height: 76dvh; object-fit: contain; }
