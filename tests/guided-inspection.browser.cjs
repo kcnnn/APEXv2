@@ -46,7 +46,7 @@ const { chromium } = require('playwright');
                 assert.match(first.image_url, /^data:image\/jpeg;base64,/);
                 const measurement = ++photoRequests === 3;
                 result = { summary: measurement ? 'White rectangular downspout with a readable ruler.' : photoRequests === 2 ? 'Window close-up.' : photoRequests === 5 ? 'Black round downspout.' : 'White rectangular downspout.',
-                    downspoutVisible: true, downspoutMeasurementVisible: measurement };
+                    downspoutVisible: photoRequests !== 6, downspoutMeasurementVisible: measurement, gutterVisible: photoRequests === 1 };
             } else {
                 assert.match(instructions, /omit any loose-shingle or repair follow-up based on that lift/);
                 const { stage, notes, photos, downspoutReferences } = JSON.parse(first.text);
@@ -60,7 +60,9 @@ const { chromium } = require('playwright');
                     downspoutPhotoChecks: hasMeasurement || notes.includes('Fallback')
                         ? [] : ['Photograph the downspout with a readable tape measure.'],
                     downspoutNotesChecks: !notes.includes('painted') ? ['Record whether the downspout is painted.'] : [],
-                    checks: [], differentDownspout };
+                    checks: stage === 'Roof edge' ? ['Photograph the full roof edge.', 'Inspect the downspout.'] : [],
+                    gutterChecks: stage === 'Roof edge' ? ['Take a gutter measurement photo.'] : [], differentDownspout };
+                if (stage === 'Roof edge') result.labels[0] = { photo: 1, subject: 'Gutter', view: 'Close-up' };
                 if (differentDownspout) result.downspoutPhotoChecks = ['Photograph the black round downspout with a tape.'];
                 if (rejectStageRequest) {
                     await route.fulfill({ status: 503, body: '{}' });
@@ -181,9 +183,21 @@ const { chromium } = require('playwright');
         assert.equal(await locator('Photos').locator('li').count(), 3);
         assert.match(await locator('Notes').inputValue(), /3 inches/);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        await page.evaluate(() => InspectionStore.saveObservation({
-            section: 'Roof edge', details: 'drip edge painted has felt underlayment single layer shingle'
-        }));
+        await page.evaluate(() => InspectionStore.note('guidedStage', 'edge'));
+        await page.reload();
+        await locator('UploadInput').setInputFiles(file('drip-edge.png'));
+        await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
+        await locator('Notes').fill('drip edge painted has felt underlayment single layer shingle');
+        await locator('Checks').getByText('Take a gutter measurement photo (seen on Front elevation).').waitFor();
+        assert.doesNotMatch(await locator('Checks').innerText(), /downspout/i);
+        assert.match(await locator('Photos').innerText(), /Roof edge · Detail/);
+        const gutterDeleteToken = await page.evaluate(() => {
+            const [{ id }] = InspectionStore.get().notes['guidedReview:front'].gutterPhotos;
+            return InspectionStore.deleteReviewItem('photos', id);
+        });
+        await locator('Checks').getByText('Photograph the full roof edge.').waitFor();
+        assert.deepEqual(await locator('Checks').locator('li').allTextContents(), ['Photograph the full roof edge.']);
+        await page.evaluate(token => InspectionStore.restoreReviewItem(token), gutterDeleteToken);
         await page.goto(new URL('inspection-review.html', page.url()).href);
         await page.locator('#reviewSummaryBody').getByText('The drip edge is painted. The roof has felt underlayment and a single layer of shingles.').waitFor();
         assert.match(await page.locator('#reviewSummaryBody').innerText(), /3 inches/);

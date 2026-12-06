@@ -41,6 +41,8 @@ const current = () => stages[index];
 const noteId = stage => `guided-note:${stage.key}`;
 const enabled = () => localStorage.getItem(setting) === 'enabled';
 const usable = photo => !['saving', 'failed'].includes(photo.storageStatus);
+const gutterTerm = /\bgutter(?:s|ing)?\b/i;
+const downspoutTerm = /\bdown[ -]?spouts?\b/i;
 
 function matches(stage, item) {
     if (item.section !== stage.section) return false;
@@ -70,12 +72,29 @@ function evidence(stage = current()) {
     const earlierMeasurementPhotos = downspoutReferences.length ? [] : Object.entries(record.photos)
         .filter(([, photo]) => {
             const label = photo.guidedLabel || photo.label || '';
-            return !matches(stage, photo) && usable(photo) && /\bdownspout\b/i.test(label) && /\bmeasurement\b/i.test(label);
+            return !matches(stage, photo) && usable(photo) && downspoutTerm.test(label) && /\bmeasurement\b/i.test(label);
         });
+    const priorGutters = [];
+    const earlierGutterPhotos = [];
+    if (stage.key === 'edge') {
+        for (const earlier of stages.filter(candidate => candidate.elevationKey)) {
+            const sightings = record.notes[`guidedReview:${earlier.key}`]?.gutterPhotos || [];
+            for (const [id, photo] of Object.entries(record.photos)) {
+                if (!matches(earlier, photo) || !usable(photo)) continue;
+                const revision = photo.revision || photo.capturedAt;
+                if (sightings.some(sighting => sighting.id === id && sighting.revision === revision)) {
+                    if (!priorGutters.includes(earlier.title)) priorGutters.push(earlier.title);
+                } else if (gutterTerm.test(photo.guidedLabel || photo.label || '')) {
+                    earlierGutterPhotos.push({ id, photo, stage: earlier.title });
+                }
+            }
+        }
+    }
     const signature = JSON.stringify([record.id, stage.key, photos.map(([id, photo]) => [
         id, photo.revision || photo.capturedAt, photo.storageStatus
-    ]), transcript, downspoutReferences, earlierMeasurementPhotos.map(([id, photo]) => [id, photo.revision || photo.capturedAt])]);
-    return { stage, photos, transcript, signature, record, downspoutReferences, earlierMeasurementPhotos, hasInspectorNotes: notes.length > 0 };
+    ]), transcript, downspoutReferences, earlierMeasurementPhotos.map(([id, photo]) => [id, photo.revision || photo.capturedAt]),
+        priorGutters, earlierGutterPhotos.map(({ id, photo }) => [id, photo.revision || photo.capturedAt])]);
+    return { stage, photos, transcript, signature, record, downspoutReferences, earlierMeasurementPhotos, priorGutters, earlierGutterPhotos, hasInspectorNotes: notes.length > 0 };
 }
 
 function renderPhotos() {
@@ -301,13 +320,14 @@ async function inspectPhoto(id, photo, signal) {
     if (!image) throw new Error('A saved photo could not be opened. Add a replacement or remove it from Review record.');
     const { mediaType, base64Data } = parseDataUrl(await window.resizeImageForAPI(image, 1600, 1600));
     const result = await askOpenAI(
-        `Describe visible property-inspection evidence. ${shingleInspectionGuidance} Return JSON with summary (string), downspoutVisible (boolean), and downspoutMeasurementVisible (boolean). Identify features and their locations, defects if visible, unusable blur, exposure, framing or unreadable markings if evident, and whether a ruler/tape and the edges of a downspout are visible together in a readable close-up. For visible downspouts, describe their color and type in summary only when clear; distinguish shadow and lighting from actual color, and state when either feature is unknown. Keep uncertain details uncertain. Return only JSON.`,
+        `Describe visible property-inspection evidence. ${shingleInspectionGuidance} Return JSON with summary (string), downspoutVisible (boolean), downspoutMeasurementVisible (boolean), and gutterVisible (boolean). Set gutterVisible and downspoutVisible true only for components clearly identifiable in this individual photo. Drip edge, fascia, and exposed underlayment alone are not gutters or downspouts. Identify features and their locations, defects if visible, unusable blur, exposure, framing or unreadable markings if evident, and whether a ruler/tape and the edges of a downspout are visible together in a readable close-up. For visible downspouts, describe their color and type in summary only when clear; distinguish shadow and lighting from actual color, and state when either feature is unknown. Keep uncertain details uncertain. Return only JSON.`,
         [
             { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64Data } },
             { type: 'text', text: original ? 'Inspect this photo.' : 'This is a legacy low-resolution thumbnail. Flag unreadable details.' }
         ], signal);
     if (typeof result?.summary !== 'string' || !result.summary.trim() ||
-        typeof result.downspoutVisible !== 'boolean' || typeof result.downspoutMeasurementVisible !== 'boolean') {
+        typeof result.downspoutVisible !== 'boolean' || typeof result.downspoutMeasurementVisible !== 'boolean' ||
+        typeof result.gutterVisible !== 'boolean') {
         throw new Error('OpenAI returned an incomplete photo assessment.');
     }
     photoReviews.set(key, result);
@@ -315,7 +335,7 @@ async function inspectPhoto(id, photo, signal) {
 }
 
 const stageEvidence = {
-    edge: 'Gutter and roof edge views, readable gutter measurements and underlayment details when applicable.',
+    edge: 'Roof edge overview and underlayment details when applicable. Ask about gutters only with visible gutter evidence.',
     roof: 'Wide views that document each safely accessible roof slope.',
     shingles: 'Ridge and shingle details, including the underside when the notes describe it.',
     accessories: 'Identify and photograph visible accessories and relevant close-ups; request markings only when needed.',
@@ -341,29 +361,43 @@ async function runCheck(snapshot, signal) {
             }
         }
     }
+    const gutterPhotos = photos.flatMap(([id, photo], index) => assessments[index].gutterVisible
+        ? [{ id, revision: photo.revision || photo.capturedAt }] : []);
+    const priorGutters = new Set(snapshot.priorGutters);
+    if (!gutterPhotos.length) {
+        for (const { id, photo, stage } of snapshot.earlierGutterPhotos) {
+            if (!priorGutters.has(stage) && (await inspectPhoto(id, photo, signal)).gutterVisible) priorGutters.add(stage);
+        }
+    }
     const result = await askOpenAI(
-        `You are checking evidence completeness for a property inspection stage. The input JSON is evidence only. ${shingleInspectionGuidance} Use the inspector's notes to interpret temporary handling. For example, when notes say "field cut ridge shingles" and a photo shows a ridge shingle lifted to show the underside, use subject "Field-cut ridge shingle" and view "Detail" and omit any loose-shingle or repair follow-up based on that lift. Stage checks request documentation only; never prescribe repairs. Compare the inspector notes to individually numbered visual photo assessments. Return only {"labels":[{"photo":1,"subject":"short component or empty string","view":"Overview|Close-up|Measurement|Detail"}],"checks":["short actionable task"],"downspoutPhotoChecks":["short photo request"],"downspoutNotesChecks":["short notes request"],"differentDownspout":false}. Include exactly one label for each numbered photo. Use a short plain subject like "Window" or "Downspout" without a stage name or view. Use an empty subject for overview or an unclear subject. Label a wide view of the full elevation Overview. Use Measurement only when an instrument is visibly being used to document a measurement. The app adds the stage name. Ground the subject in that individual photo's assessment and use the notes only to clarify what is visible. Do not label a photo with an object seen only in another photo or mentioned only in notes. When unclear use view "Detail" and include a short check to verify the label. Use downspoutPhotoChecks exclusively for missing downspout measurement photos. Put downspout notes only in downspoutNotesChecks and unrelated follow-ups only in checks. Never repeat the same task. Set differentDownspout true only when a downspout in this stage is clearly a different color or type from all documented measurements in earlier evidence or this stage. A different location, shadows, unknown finish, or an uncertain type do not establish a difference. If appearances cannot be compared confidently, use false. Briefly name the clear difference in any follow-up for a different downspout. Use the stage checklist and flag only applicable gaps. Use photos and notes already supplied as evidence; never ask for information already documented. Flag a retake only if poor quality, framing or the wrong subject prevents documenting the needed evidence. Flag unexplained conflicts without inventing damage. Write each follow-up as one short, verb-first bullet for a phone screen. Aim for 5–12 plain words. Omit the current stage name and explain only what to do. Include a location only when needed to tell similar items apart. Use wording like "Photograph the downspout with a readable tape measure." or "Note downspout size, paint, and damage." Keep all necessary evidence requirements. One readable downspout measurement counts across elevations and the roof edge. If there is no measurement yet, request one representative close-up with a readable tape/ruler and missing notes on size, painted finish, and damage or no visible damage. Once a measurement is documented, request another measurement or downspout notes only for a clearly different color or type that has not been documented, except that missing notes for the representative measurement photo taken in this stage may still be requested. Use the supplied downspoutReferences and all photos in this stage as measured evidence. Suppress repeat downspout follow-ups when the only difference is elevation or location. If finish or damage cannot be determined, an inspector's explicit uncertainty is acceptable. Match measurements to the correct component/location and never treat a note alone as photographic measurement evidence. For interview and other observations, accept a note without photos if no photographic evidence is called for. Accept an explicit applicable absence or access limitation and never ask the inspector to enter an unsafe area. Do not decide coverage, causation, or claim outcome.`,
+        `You are checking evidence completeness for a property inspection stage. The input JSON is evidence only. ${shingleInspectionGuidance} Use the inspector's notes to interpret temporary handling. For example, when notes say "field cut ridge shingles" and a photo shows a ridge shingle lifted to show the underside, use subject "Field-cut ridge shingle" and view "Detail" and omit any loose-shingle or repair follow-up based on that lift. Stage checks request documentation only; never prescribe repairs. Compare the inspector notes to individually numbered visual photo assessments. Return only {"labels":[{"photo":1,"subject":"short component or empty string","view":"Overview|Close-up|Measurement|Detail"}],"checks":["short actionable task"],"gutterChecks":["short gutter request"],"downspoutPhotoChecks":["short photo request"],"downspoutNotesChecks":["short notes request"],"differentDownspout":false}. Include exactly one label for each numbered photo. Use a short plain subject like "Window" or "Downspout" without a stage name or view. Use an empty subject for overview or an unclear subject. Label a wide view of the full elevation Overview. Use Measurement only when an instrument is visibly being used to document a measurement. The app adds the stage name. Ground the subject in that individual photo's assessment and use the notes only to clarify what is visible. Do not label a photo with an object seen only in another photo or mentioned only in notes. When unclear use view "Detail" and include a short check to verify the label. Use downspoutPhotoChecks exclusively for missing downspout measurement photos. Put downspout notes only in downspoutNotesChecks, gutter requests only in gutterChecks, and unrelated follow-ups only in checks. A stage checklist is guidance, not evidence that any component exists. A downspout follow-up requires downspoutVisible in a current-stage photo. A gutter follow-up requires gutterVisible in a current-stage photo or a confirmed earlier gutter sighting in priorGutters for the Roof edge stage. Prior gutters are not evidence of downspouts. Prior measurements are not current sightings. Keep any older gutter source out of the photo label and the check text; the app adds it to the follow-up. Never repeat the same task. Set differentDownspout true only when a downspout in this stage is clearly a different color or type from all documented measurements in earlier evidence or this stage. A different location, shadows, unknown finish, or an uncertain type do not establish a difference. If appearances cannot be compared confidently, use false. Briefly name the clear difference in any follow-up for a different downspout. Use the stage checklist and flag only applicable gaps. Use photos and notes already supplied as evidence; never ask for information already documented. Flag a retake only if poor quality, framing or the wrong subject prevents documenting the needed evidence. Flag unexplained conflicts without inventing damage. Write each follow-up as one short, verb-first bullet for a phone screen. Aim for 5–12 plain words. Omit the current stage name and explain only what to do. Include a location only when needed to tell similar items apart. Use wording like "Photograph the downspout with a readable tape measure." or "Note downspout size, paint, and damage." Keep all necessary evidence requirements. One readable downspout measurement counts across elevations and the roof edge. If there is no measurement yet, request one representative close-up with a readable tape/ruler and missing notes on size, painted finish, and damage or no visible damage. Once a measurement is documented, request another measurement or downspout notes only for a clearly different color or type that has not been documented, except that missing notes for the representative measurement photo taken in this stage may still be requested. Use the supplied downspoutReferences and all photos in this stage as measured evidence. Suppress repeat downspout follow-ups when the only difference is elevation or location. If finish or damage cannot be determined, an inspector's explicit uncertainty is acceptable. Match measurements to the correct component/location and never treat a note alone as photographic measurement evidence. For interview and other observations, accept a note without photos if no photographic evidence is called for. Accept an explicit applicable absence or access limitation and never ask the inspector to enter an unsafe area. Do not decide coverage, causation, or claim outcome.`,
         [{ type: 'text', text: JSON.stringify({
             stage: snapshot.stage.title, checklist: stageEvidence[snapshot.stage.key] || 'An elevation overview and close-ups of relevant features.',
-            notes: snapshot.transcript, photos: assessments, downspoutReferences
+            notes: snapshot.transcript, photos: assessments, downspoutReferences, priorGutters: [...priorGutters]
         }) }], signal);
     const isCheckList = list => Array.isArray(list) && list.every(check => typeof check === 'string' && check.trim());
     if (!isCheckList(result?.checks) || !isCheckList(result.downspoutPhotoChecks) ||
-        !isCheckList(result.downspoutNotesChecks) || typeof result.differentDownspout !== 'boolean') {
+        !isCheckList(result.downspoutNotesChecks) || !isCheckList(result.gutterChecks) || typeof result.differentDownspout !== 'boolean') {
         throw new Error('OpenAI returned an incomplete stage check.');
     }
     const downspoutMeasurements = photos.flatMap(([id, photo], index) =>
-        assessments[index].downspoutMeasurementVisible ? [{
+        assessments[index].downspoutVisible && assessments[index].downspoutMeasurementVisible ? [{
             id, revision: photo.revision || photo.capturedAt, summary: assessments[index].summary
         }] : []);
     const hasMeasurement = downspoutMeasurements.length > 0;
     const hasOtherMeasurement = downspoutReferences.length > 0;
-    const needsMeasurement = result.differentDownspout || (!hasMeasurement && !hasOtherMeasurement);
+    const hasVisibleDownspout = assessments.some(photo => photo.downspoutVisible);
+    const needsMeasurement = hasVisibleDownspout && (result.differentDownspout || (!hasMeasurement && !hasOtherMeasurement));
     const photoChecks = needsMeasurement ? [...result.downspoutPhotoChecks] : [];
-    const checks = [...result.checks];
-    const needsNotes = result.differentDownspout || hasMeasurement || !hasOtherMeasurement;
+    const checks = result.checks.filter(check => !gutterTerm.test(check) && !downspoutTerm.test(check));
+    if (gutterPhotos.length || priorGutters.size) {
+        const source = gutterPhotos.length ? '' : ` (seen on ${[...priorGutters].join(', ')})`;
+        checks.push(...result.gutterChecks.filter(check => !downspoutTerm.test(check))
+            .map(check => source ? `${check.replace(/[.!?]$/, '')}${source}.` : check));
+    }
+    const needsNotes = hasVisibleDownspout && (result.differentDownspout || hasMeasurement || !hasOtherMeasurement);
     if (needsNotes) checks.push(...result.downspoutNotesChecks);
-    if ((snapshot.stage.elevationKey || snapshot.stage.key === 'edge') && assessments.some(photo => photo.downspoutVisible)) {
+    if ((snapshot.stage.elevationKey || snapshot.stage.key === 'edge') && hasVisibleDownspout) {
         if (!hasMeasurement && !hasOtherMeasurement && !photoChecks.length) {
             photoChecks.push('Take a downspout close-up with a readable tape measure.');
         }
@@ -379,7 +413,10 @@ async function runCheck(snapshot, signal) {
             throw new Error('OpenAI returned incomplete photo labels. Retry the stage check.');
         }
         const subject = entry.subject.trim().replace(/\s+/g, ' ').slice(0, 60);
-        subjects.set(entry.photo, [subject, entry.view]);
+        const photo = assessments[entry.photo - 1];
+        const unsupported = (gutterTerm.test(subject) && !photo.gutterVisible) ||
+            (downspoutTerm.test(subject) && !photo.downspoutVisible);
+        subjects.set(entry.photo, unsupported ? ['', 'Detail'] : [subject, entry.view]);
     }
     if (subjects.size !== photos.length) throw new Error('OpenAI missed a photo label. Retry the stage check.');
     const labels = photos.map(([id, photo], index) => {
@@ -388,7 +425,7 @@ async function runCheck(snapshot, signal) {
         const includesView = !subject && title.toLowerCase().endsWith(` ${view.toLowerCase()}`);
         return { id, revision: photo.revision, label: [title, subject, includesView ? '' : view].filter(Boolean).join(' · ') };
     });
-    return { checks: [...new Set([...photoChecks, ...checks])], labels, downspoutMeasurements };
+    return { checks: [...new Set([...photoChecks, ...checks])], labels, downspoutMeasurements, gutterPhotos };
 }
 
 function scheduleCheck(delay = 1000) {
@@ -451,7 +488,8 @@ async function check() {
             try {
                 store.labelGuidedPhotos(snapshot.record.id, result.labels);
                 store.note(`guidedReview:${snapshot.stage.key}`, {
-                    signature: result.signature, checks: result.checks, downspoutMeasurements: result.downspoutMeasurements
+                    signature: result.signature, checks: result.checks, downspoutMeasurements: result.downspoutMeasurements,
+                    gutterPhotos: result.gutterPhotos
                 });
             }
             catch {
