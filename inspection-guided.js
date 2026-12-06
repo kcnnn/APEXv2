@@ -1,4 +1,5 @@
 import { preparePhoto } from './photo-import.js';
+import { cameraPhotoWarning } from './inspection-photo-quality.js';
 
 const stages = [
     ...['Front', 'Right', 'Rear', 'Left'].map(side => ({
@@ -25,7 +26,7 @@ const photoReviews = new Map();
 let index = Math.max(0, stages.findIndex(stage => stage.key === store.get().notes.guidedStage));
 let importing = false;
 const stageReviews = new Map();
-let running;
+const running = new Map();
 let timer;
 let recognition;
 let microphoneActive = false;
@@ -48,8 +49,7 @@ function matches(stage, item) {
     return item.label?.toLowerCase() === stage.title.toLowerCase();
 }
 
-function evidence() {
-    const stage = current();
+function evidence(stage = current()) {
     const record = store.get();
     const photos = Object.entries(record.photos).filter(([, photo]) => matches(stage, photo));
     const notes = Object.values(record.observations).filter(note => matches(stage, note) &&
@@ -83,6 +83,12 @@ function renderPhotos() {
         }
         const caption = document.createElement('figcaption');
         caption.textContent = `${photo.guidedLabel || `Photo ${index + 1}`}${photo.storageStatus === 'failed' ? ' · save failed' : ''}`;
+        if (photo.qualityWarning) {
+            const warning = document.createElement('span');
+            warning.className = 'guided-photo-warning';
+            warning.textContent = photo.qualityWarning;
+            caption.append(warning);
+        }
         figure.append(caption);
         item.append(figure);
         return item;
@@ -100,6 +106,7 @@ ui.Photos.addEventListener('click', async event => {
     viewedPhotoButton = button;
     ui.PhotoCaption.textContent = label;
     ui.PhotoError.textContent = '';
+    ui.PhotoLabelForm.hidden = true;
     ui.FullPhoto.src = photo.thumbnail;
     ui.PhotoViewer.showModal();
 
@@ -109,6 +116,28 @@ ui.Photos.addEventListener('click', async event => {
     if (original) ui.FullPhoto.src = original;
     else ui.PhotoCaption.textContent = `${label} · Thumbnail only`;
 });
+
+ui.PhotoEdit.onclick = () => {
+    const photo = store.get().photos[viewedPhotoButton?.dataset.photoId];
+    if (!photo) return;
+    ui.PhotoLabelInput.value = photo.guidedLabel || photo.label;
+    ui.PhotoLabelForm.hidden = false;
+    ui.PhotoLabelInput.focus();
+    ui.PhotoLabelInput.select();
+};
+ui.PhotoLabelForm.onsubmit = event => {
+    event.preventDefault();
+    const label = ui.PhotoLabelInput.value.trim();
+    if (!label) return;
+    try {
+        store.editPhotoLabel(recordId, viewedPhotoButton.dataset.photoId, label);
+        ui.PhotoCaption.textContent = label;
+        ui.PhotoLabelForm.hidden = true;
+        ui.PhotoEdit.focus();
+    } catch (error) {
+        ui.PhotoError.textContent = error.message;
+    }
+};
 
 ui.PhotoClose.onclick = () => ui.PhotoViewer.close();
 ui.PhotoDelete.onclick = () => {
@@ -161,6 +190,7 @@ function controls() {
     const cameraActive = openingCamera || !!cameraStream;
     const busy = importing || cameraActive || microphoneActive;
     ui.Back.disabled = index === 0 || busy;
+    ui.OpenFollowups.disabled = busy;
     ui.Camera.disabled = ui.Upload.disabled = busy;
     ui.Mic.disabled = cameraActive || importing || !(window.SpeechRecognition || window.webkitSpeechRecognition);
     ui.Shutter.disabled = !ui.Preview.videoWidth || importing || takingPhoto;
@@ -172,10 +202,10 @@ function mount(focus = false) {
     ui.Progress.textContent = `Stage ${index + 1} of ${stages.length}`;
     ui.Title.textContent = stage.title;
     ui.Notes.value = store.get().observations[noteId(stage)]?.details || '';
-    ui.CaptureStatus.textContent = ui.NavStatus.textContent = '';
+    ui.CaptureStatus.textContent = ui.NavStatus.textContent = ui.CameraQuality.textContent = '';
     ui.MicStatus.textContent = (window.SpeechRecognition || window.webkitSpeechRecognition)
         ? '' : 'Dictation is unavailable in this browser. You can type in Stage notes.';
-    ui.Next.textContent = index === stages.length - 1 ? 'Finish and review' : `Next · ${stages[index + 1].title}`;
+    ui.Next.textContent = index === stages.length - 1 ? 'Review open items' : `Next · ${stages[index + 1].title}`;
     controls();
     renderPhotos();
     scheduleCheck();
@@ -195,7 +225,7 @@ function saveNotes(dictated = false) {
     }, { clearDraft: false });
 }
 
-async function capture(files) {
+async function capture(files, qualityWarning = '') {
     if (!files.length || importing) return;
     const { stage, photos } = evidence();
     importing = true;
@@ -213,7 +243,7 @@ async function capture(files) {
                 const label = `${stage.title} · Photo ${number}`;
                 const saved = await store.recordPhoto(stage.section, label, prepared.dataUrl, {
                     id: `guided-photo:${crypto.randomUUID()}`,
-                    elevationKey: stage.elevationKey, convertedFrom: prepared.convertedFrom
+                    elevationKey: stage.elevationKey, convertedFrom: prepared.convertedFrom, qualityWarning
                 });
                 if (!saved) throw new Error('Photo could not be saved. Add it again.');
                 count++;
@@ -258,7 +288,7 @@ async function inspectPhoto(id, photo, signal) {
     if (!image) throw new Error('A saved photo could not be opened. Add a replacement or remove it from Review record.');
     const { mediaType, base64Data } = parseDataUrl(await window.resizeImageForAPI(image, 1600, 1600));
     const result = await askOpenAI(
-        `Describe visible property-inspection evidence. ${shingleInspectionGuidance} Return JSON with summary (string), downspoutVisible (boolean), and downspoutMeasurementVisible (boolean). Identify features and their locations, defects if visible, and whether a ruler/tape and the edges of a downspout are visible together in a readable close-up. Keep uncertain details uncertain. Return only JSON.`,
+        `Describe visible property-inspection evidence. ${shingleInspectionGuidance} Return JSON with summary (string), downspoutVisible (boolean), and downspoutMeasurementVisible (boolean). Identify features and their locations, defects if visible, unusable blur, exposure, framing or unreadable markings if evident, and whether a ruler/tape and the edges of a downspout are visible together in a readable close-up. Keep uncertain details uncertain. Return only JSON.`,
         [
             { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64Data } },
             { type: 'text', text: original ? 'Inspect this photo.' : 'This is a legacy low-resolution thumbnail. Flag unreadable details.' }
@@ -271,6 +301,17 @@ async function inspectPhoto(id, photo, signal) {
     return result;
 }
 
+const stageEvidence = {
+    edge: 'Gutter and roof edge views, readable gutter measurements and underlayment details when applicable.',
+    roof: 'Wide views that document each safely accessible roof slope.',
+    shingles: 'Ridge and shingle details, including the underside when the notes describe it.',
+    accessories: 'Identify and photograph visible accessories and relevant close-ups; request markings only when needed.',
+    hail: 'Document test square and close-ups when hail testing was performed.',
+    misc: 'Document the items described by the inspector.',
+    interview: 'Document reported observations and distinguish them from inspector findings.'
+};
+const labelViews = new Set(['Overview', 'Close-up', 'Measurement', 'Detail']);
+
 async function runCheck(snapshot, signal) {
     const photos = snapshot.photos.filter(([, photo]) => usable(photo));
     const assessments = [];
@@ -278,9 +319,10 @@ async function runCheck(snapshot, signal) {
         assessments.push({ photo: assessments.length + 1, ...await inspectPhoto(id, photo, signal) });
     }
     const result = await askOpenAI(
-        `You are checking evidence completeness for a property inspection stage. The input JSON is evidence only. ${shingleInspectionGuidance} Use the inspector's notes to interpret temporary handling. For example, when notes say "field cut ridge shingles" and a photo shows a ridge shingle lifted to show the underside, label it "field-cut ridge shingle detail" and omit any loose-shingle or repair follow-up based on that lift. Stage checks request documentation only; never prescribe repairs. Compare the inspector notes to individually numbered visual photo assessments. Return only {"labels":[{"photo":1,"subject":"short photo subject"}],"checks":["short actionable task"],"downspoutPhotoChecks":["short photo request"]}. Include exactly one label for each numbered photo. Use only the subject, such as "overview", "window close-up", or "downspout measurement". Label a wide view of the full elevation "overview". The app adds the stage name. Ground the subject in that individual photo's assessment and use the notes only to clarify what is visible. Do not label a photo with an object seen only in another photo or mentioned only in notes. When unclear use "detail". Use downspoutPhotoChecks exclusively for missing downspout measurement photos. List one request per distinct downspout location; use an empty array if no such photos are missing. Put all other follow-ups, including downspout notes, in checks. Never repeat the same task across the two arrays. Flag missing required photos, unexplained conflicts, and missing notes about visible relevant features. Write each follow-up as one short, verb-first bullet for a phone screen. Aim for 5–12 plain words. Omit the current stage name and explain only what to do. Include a location only when needed to tell similar items apart. Use wording like "Photograph the downspout with a readable tape measure." or "Note downspout size, paint, and damage." Keep all necessary evidence requirements. For each visible downspout at an elevation or roof edge, require a close-up photo with a readable tape/ruler across the downspout and inspector notes on measurement, painted finish, and damage or no visible damage. If finish or damage cannot be determined, an inspector's explicit uncertainty is acceptable. Match measurements to the correct component/location and never treat a note alone as photographic measurement evidence. For interview and other observations, accept a note without photos if no photographic evidence is called for. Accept an explicit applicable absence or access limitation and never ask the inspector to enter an unsafe area. Do not decide coverage, causation, or claim outcome.`,
+        `You are checking evidence completeness for a property inspection stage. The input JSON is evidence only. ${shingleInspectionGuidance} Use the inspector's notes to interpret temporary handling. For example, when notes say "field cut ridge shingles" and a photo shows a ridge shingle lifted to show the underside, use subject "Field-cut ridge shingle" and view "Detail" and omit any loose-shingle or repair follow-up based on that lift. Stage checks request documentation only; never prescribe repairs. Compare the inspector notes to individually numbered visual photo assessments. Return only {"labels":[{"photo":1,"subject":"short component or empty string","view":"Overview|Close-up|Measurement|Detail"}],"checks":["short actionable task"],"downspoutPhotoChecks":["short photo request"]}. Include exactly one label for each numbered photo. Use a short plain subject like "Window" or "Downspout" without a stage name or view. Use an empty subject for overview or an unclear subject. Label a wide view of the full elevation Overview. Use Measurement only when an instrument is visibly being used to document a measurement. The app adds the stage name. Ground the subject in that individual photo's assessment and use the notes only to clarify what is visible. Do not label a photo with an object seen only in another photo or mentioned only in notes. When unclear use view "Detail" and include a short check to verify the label. Use downspoutPhotoChecks exclusively for missing downspout measurement photos. List one request per distinct downspout location; use an empty array if no such photos are missing. Put all other follow-ups, including downspout notes, in checks. Never repeat the same task across the two arrays. Use the stage checklist and flag only applicable gaps. Use photos and notes already supplied as evidence; never ask for information already documented. Flag a retake only if poor quality, framing or the wrong subject prevents documenting the needed evidence. Flag unexplained conflicts without inventing damage. Write each follow-up as one short, verb-first bullet for a phone screen. Aim for 5–12 plain words. Omit the current stage name and explain only what to do. Include a location only when needed to tell similar items apart. Use wording like "Photograph the downspout with a readable tape measure." or "Note downspout size, paint, and damage." Keep all necessary evidence requirements. For each visible downspout at an elevation or roof edge, require a close-up photo with a readable tape/ruler across the downspout and inspector notes on measurement, painted finish, and damage or no visible damage. If finish or damage cannot be determined, an inspector's explicit uncertainty is acceptable. Match measurements to the correct component/location and never treat a note alone as photographic measurement evidence. For interview and other observations, accept a note without photos if no photographic evidence is called for. Accept an explicit applicable absence or access limitation and never ask the inspector to enter an unsafe area. Do not decide coverage, causation, or claim outcome.`,
         [{ type: 'text', text: JSON.stringify({
-            stage: snapshot.stage.title, notes: snapshot.transcript, photos: assessments
+            stage: snapshot.stage.title, checklist: stageEvidence[snapshot.stage.key] || 'An elevation overview and close-ups of relevant features.',
+            notes: snapshot.transcript, photos: assessments
         }) }], signal);
     const isCheckList = list => Array.isArray(list) && list.every(check => typeof check === 'string' && check.trim());
     if (!isCheckList(result?.checks) || !isCheckList(result.downspoutPhotoChecks)) {
@@ -302,24 +344,29 @@ async function runCheck(snapshot, signal) {
     if (!Array.isArray(result.labels)) throw new Error('OpenAI did not return photo labels. Retry the stage check.');
     for (const entry of result.labels) {
         if (!Number.isInteger(entry?.photo) || entry.photo < 1 || entry.photo > photos.length ||
-            subjects.has(entry.photo) || typeof entry.subject !== 'string' || !entry.subject.trim()) {
+            subjects.has(entry.photo) || typeof entry.subject !== 'string' || !labelViews.has(entry.view)) {
             throw new Error('OpenAI returned incomplete photo labels. Retry the stage check.');
         }
-        subjects.set(entry.photo, entry.subject.trim().replace(/\s+/g, ' ').slice(0, 80));
+        const subject = entry.subject.trim().replace(/\s+/g, ' ').slice(0, 60);
+        subjects.set(entry.photo, [subject, entry.view]);
     }
     if (subjects.size !== photos.length) throw new Error('OpenAI missed a photo label. Retry the stage check.');
-    const labels = photos.map(([id, photo], index) => ({
-        id, revision: photo.revision, label: `${snapshot.stage.title} ${subjects.get(index + 1)}`
-    }));
+    const labels = photos.map(([id, photo], index) => {
+        const [subject, view] = subjects.get(index + 1);
+        const title = snapshot.stage.title;
+        const includesView = !subject && title.toLowerCase().endsWith(` ${view.toLowerCase()}`);
+        return { id, revision: photo.revision, label: [title, subject, includesView ? '' : view].filter(Boolean).join(' · ') };
+    });
     return { checks: [...new Set([...photoChecks, ...checks])], labels };
 }
 
 function scheduleCheck(delay = 1000) {
     clearTimeout(timer);
     const snapshot = evidence();
-    if (running?.signature !== snapshot.signature || importing || microphoneActive || cameraStream || openingCamera) {
-        running?.controller.abort();
-        running = undefined;
+    const job = running.get(snapshot.stage.key);
+    if (job && (job.signature !== snapshot.signature || importing || microphoneActive || cameraStream || openingCamera)) {
+        job.controller.abort();
+        running.delete(snapshot.stage.key);
     }
     if (importing || microphoneActive || cameraStream || openingCamera || store.isSaving()) {
         show('Checks resume when you finish capturing.');
@@ -329,9 +376,9 @@ function scheduleCheck(delay = 1000) {
         show('AI checks send stage photos and notes to OpenAI.');
     } else if (!snapshot.transcript.trim()) {
         show('Take photos, then dictate or type your notes.');
-    } else if (stageReviews.get(snapshot.stage.key)?.signature === snapshot.signature) {
-        displayReview(stageReviews.get(snapshot.stage.key));
-    } else if (!running) {
+    } else if (stageReview(snapshot)?.signature === snapshot.signature) {
+        displayReview(stageReview(snapshot));
+    } else if (!running.has(snapshot.stage.key)) {
         show('Labeling photos and checking for gaps…');
         timer = setTimeout(() => void check(), delay);
     }
@@ -347,11 +394,12 @@ async function check() {
     clearTimeout(timer);
     const snapshot = evidence();
     if (!enabled() || !window.isAPIKeyConfigured() || importing || microphoneActive || cameraStream || openingCamera || store.isSaving() || !snapshot.transcript.trim()) return;
-    if (running?.signature === snapshot.signature) return running.promise;
+    const active = running.get(snapshot.stage.key);
+    if (active?.signature === snapshot.signature) return active.promise;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 120000);
     const job = { signature: snapshot.signature, controller };
-    running = job;
+    running.set(snapshot.stage.key, job);
     show('Labeling photos and checking for gaps…');
     job.promise = (async () => {
         let result;
@@ -364,22 +412,75 @@ async function check() {
         } finally {
             clearTimeout(timeout);
         }
-        if (running !== job) return;
-        running = undefined;
-        if (evidence().signature !== job.signature || microphoneActive || importing) return;
+        if (running.get(snapshot.stage.key) !== job) return;
+        running.delete(snapshot.stage.key);
+        if (evidence(snapshot.stage).signature !== job.signature) return;
         stageReviews.set(snapshot.stage.key, result);
         if (result.labels) {
-            try { store.labelGuidedPhotos(snapshot.record.id, result.labels); }
+            try {
+                store.labelGuidedPhotos(snapshot.record.id, result.labels);
+                store.note(`guidedReview:${snapshot.stage.key}`, { signature: result.signature, checks: result.checks });
+            }
             catch {
                 result = { signature: job.signature, error: 'Photo labels could not be saved. Retry the stage check.' };
                 stageReviews.set(snapshot.stage.key, result);
             }
         }
-        displayReview(result);
+        if (current().key === snapshot.stage.key) displayReview(result);
+        if (ui.Followups.open) renderFollowups();
         return result;
     })();
     return job.promise;
 }
+
+function stageReview(snapshot) {
+    return stageReviews.get(snapshot.stage.key) || snapshot.record.notes[`guidedReview:${snapshot.stage.key}`];
+}
+
+function renderFollowups() {
+    const sections = [];
+    for (const [position, stage] of stages.entries()) {
+        const snapshot = evidence(stage);
+        const review = stageReview(snapshot);
+        const hasEvidence = snapshot.photos.length || snapshot.transcript.trim();
+        let checks = [];
+        if (review?.signature === snapshot.signature && !review.error) checks = review.checks;
+        else if (hasEvidence) checks = [running.has(stage.key) ? 'Checking this stage…' : 'Stage check pending.'];
+        else if (position <= index && (stage.elevationKey || stage.key === 'edge' || stage.key === 'roof')) {
+            checks = ['No photos or notes recorded.'];
+        }
+        if (!checks?.length) continue;
+        const section = document.createElement('section');
+        const heading = document.createElement('h3');
+        const jump = document.createElement('button');
+        jump.type = 'button';
+        jump.className = 'field-button';
+        jump.textContent = stage.title;
+        jump.onclick = () => {
+            ui.Followups.close();
+            goTo(position);
+        };
+        heading.append(jump);
+        const list = document.createElement('ul');
+        for (const check of checks) {
+            const item = document.createElement('li');
+            item.textContent = check;
+            list.append(item);
+        }
+        section.append(heading, list);
+        sections.push(section);
+    }
+    if (sections.length) ui.FollowupList.replaceChildren(...sections);
+    else ui.FollowupList.textContent = 'No open items flagged.';
+}
+
+function openFollowups() {
+    renderFollowups();
+    ui.Followups.showModal();
+}
+
+ui.OpenFollowups.onclick = openFollowups;
+ui.FollowupClose.onclick = () => ui.Followups.close();
 
 function goTo(destination) {
     store.note('guidedStage', stages[destination].key);
@@ -404,6 +505,7 @@ ui.Camera.onclick = async () => {
         ui.Preview.srcObject = cameraStream;
         ui.CameraPanel.hidden = false;
         cameraShots = 0;
+        ui.CameraQuality.textContent = '';
         ui.CaptureStatus.textContent = '';
         ui.Done.focus();
     } catch {
@@ -426,9 +528,12 @@ ui.Shutter.onclick = async () => {
         canvas.width = ui.Preview.videoWidth;
         canvas.height = ui.Preview.videoHeight;
         canvas.getContext('2d').drawImage(ui.Preview, 0, 0);
+        let qualityWarning = '';
+        try { qualityWarning = cameraPhotoWarning(canvas); } catch { /* Camera capture remains available. */ }
+        ui.CameraQuality.textContent = qualityWarning;
         const photo = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.95));
         if (!photo) throw new Error('Photo capture failed. Try taking it again.');
-        if (await capture([photo])) {
+        if (await capture([photo], qualityWarning)) {
             cameraShots++;
             ui.CaptureStatus.textContent = `${cameraShots} ${cameraShots === 1 ? 'photo' : 'photos'} taken and saved.`;
         }
@@ -471,8 +576,8 @@ ui.Enable.onclick = () => {
 };
 ui.Pause.onclick = () => {
     localStorage.removeItem(setting);
-    running?.controller.abort();
-    running = undefined;
+    for (const job of running.values()) job.controller.abort();
+    running.clear();
     stageReviews.clear();
     scheduleCheck();
 };
@@ -485,7 +590,9 @@ function advance() {
     }
     try {
         saveNotes();
-        if (index === stages.length - 1) location.href = 'inspection-review.html';
+        const snapshot = evidence();
+        if (!stageReview(snapshot) || stageReview(snapshot).signature !== snapshot.signature) void check();
+        if (index === stages.length - 1) openFollowups();
         else goTo(index + 1);
     } catch {
         ui.NavStatus.textContent = 'Couldn’t save your progress. Try again.';

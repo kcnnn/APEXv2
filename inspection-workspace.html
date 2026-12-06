@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inspection workspace | APEX</title><link rel="stylesheet" href="inspection-field.css"><link rel="stylesheet" href="inspection-guided.css?v=3"></head>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inspection workspace | APEX</title><link rel="stylesheet" href="inspection-field.css"><link rel="stylesheet" href="inspection-guided.css?v=4"></head>
 <body class="field-page"><main id="fieldWorkspace" class="field-shell">
     <header class="field-header"><a class="field-brand" href="index.html">APEX<span>FIELD WORKSPACE</span></a><div class="field-actions"><a class="field-button" href="inspection-review.html">Review record ↗</a></div></header>
     <section id="guidedInspection" class="guided-inspection" aria-labelledby="guidedTitle">
@@ -14,6 +14,7 @@
         <input type="file" id="guidedUploadInput" accept="image/*,.heic,.heif" multiple hidden>
         <button type="button" class="field-button" id="guidedNativeCamera" hidden>Use device camera</button>
         <section id="guidedCameraPanel" class="guided-camera" aria-label="Stage camera" hidden>
+            <p id="guidedCameraQuality" role="status"></p>
             <video id="guidedPreview" autoplay muted playsinline aria-label="Live camera preview"></video>
             <div class="guided-actions">
                 <button type="button" class="field-button field-primary" id="guidedShutter">Take photo</button>
@@ -33,9 +34,22 @@
             </div>
             <img id="guidedFullPhoto" alt="">
             <div class="guided-viewer-actions">
+                <button type="button" class="field-button" id="guidedPhotoEdit">Edit label</button>
+                <form id="guidedPhotoLabelForm" hidden>
+                    <label>Photo label <input id="guidedPhotoLabelInput" maxlength="120" required></label>
+                    <button type="submit" class="field-button">Save label</button>
+                </form>
                 <button type="button" class="field-button" id="guidedPhotoDelete">Delete photo</button>
                 <p id="guidedPhotoError" role="alert"></p>
             </div>
+        </dialog>
+        <dialog id="guidedFollowups" aria-labelledby="guidedFollowupTitle">
+            <div class="guided-viewer-bar">
+                <h2 id="guidedFollowupTitle">Before you leave</h2>
+                <button type="button" class="field-button" id="guidedFollowupClose">Close</button>
+            </div>
+            <div id="guidedFollowupList"></div>
+            <a class="field-button field-primary" href="inspection-review.html">Open review record</a>
         </dialog>
         <label class="guided-note">Stage notes<textarea id="guidedNotes" rows="4" maxlength="12000" placeholder="After taking photos, describe what you saw, including measurements and condition."></textarea></label>
         <p id="guidedMicStatus" role="status"></p>
@@ -51,6 +65,7 @@
             </div>
         </section>
         <p id="guidedNavStatus" role="status"></p>
+        <button type="button" class="field-button" id="guidedOpenFollowups">Open items</button>
         <div class="guided-nav"><button type="button" class="field-button" id="guidedBack">Back</button><button type="button" class="field-button field-primary" id="guidedNext">Next stage</button></div>
     </section>
     <details class="guided-tools"><summary>Property details, specialized tools and saved observations</summary>
@@ -62,4 +77,4 @@
     <section class="field-notes-list"><div class="field-section-heading"><h2>Saved observations</h2><button id="fieldExport" class="field-button">Export notes JSON</button></div><div id="fieldSavedNotes"></div></section>
     <footer class="field-help">Review status is set by the inspector. Capturing a photo does not automatically mark a section reviewed. Notes export does not include original photos.</footer>
     </details>
-</main><script src="inspection-store.js?v=2"></script><script src="api-config.js?v=9"></script><script src="observation-extraction.js"></script><script src="inspection-field.js"></script><script type="module" src="inspection-guided.js?v=5"></script></body></html>
+</main><script src="inspection-store.js?v=3"></script><script src="api-config.js?v=9"></script><script src="observation-extraction.js"></script><script src="inspection-field.js"></script><script type="module" src="inspection-guided.js?v=6"></script></body></html>

@@ -21,7 +21,7 @@ function renderInspectionReview() {
         const sectionAbsences = absences.filter(item => item.section === section);
         const missing = expected.filter(label => label !== 'Brittle test' &&
             !sectionPhotos.some(([, photo]) => photo.label === label ||
-                (section === 'Elevations' && photo.guidedLabel?.toLowerCase() === `${label.toLowerCase()} overview`)) &&
+                (section === 'Elevations' && [`${label.toLowerCase()} overview`, `${label.toLowerCase()} · overview`].includes(photo.guidedLabel?.toLowerCase()))) &&
             !sectionAbsences.some(item => item.label.toLowerCase() === label.toLowerCase()));
         return `<section class="review-section"><div class="review-heading"><h2>${escape(section)}</h2><a class="review-edit" href="${url}">Open section ↗</a></div><p class="muted">Documentation: ${escape(InspectionField.sectionProgress(record, section))}</p>
             ${missing.length ? `<p class="review-missing">No photo recorded: ${missing.map(escape).join(', ')}.</p>` : ''}

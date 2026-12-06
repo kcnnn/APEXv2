@@ -189,6 +189,14 @@ window.InspectionStore = {
         save.finally(() => pendingInspectionSaves.delete(save));
         return save;
     },
+    editPhotoLabel(recordId, id, label) {
+        const record = readInspectionRecord();
+        const photo = record.photos[id];
+        if (record.id !== recordId || !photo) throw new Error('This photo is no longer available.');
+        photo.guidedLabel = label;
+        photo.guidedLabelEdited = true;
+        writeInspectionRecord(record);
+    },
     labelGuidedPhotos(recordId, labels) {
         const record = readInspectionRecord();
         if (record.id !== recordId) return;
@@ -196,7 +204,7 @@ window.InspectionStore = {
         for (const { id, revision, label: proposedLabel } of labels) {
             const label = normalizeGuidedPhotoLabel(proposedLabel);
             const photo = record.photos[id];
-            if (id.startsWith('guided-photo:') && photo?.revision === revision && photo.guidedLabel !== label) {
+            if (id.startsWith('guided-photo:') && photo?.revision === revision && !photo.guidedLabelEdited && photo.guidedLabel !== label) {
                 photo.guidedLabel = label;
                 changed = true;
             }

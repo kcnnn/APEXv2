@@ -27,8 +27,8 @@
 #guidedPhotos figcaption { max-width: 9rem; overflow-wrap: anywhere; }
 
 .guided-thumbnail { display: block; border: 0; padding: 0; border-radius: .4rem; background: transparent; cursor: zoom-in; }
-#guidedPhotoViewer { box-sizing: border-box; width: min(62rem, calc(100vw - 1.5rem)); max-width: none; max-height: 94dvh; padding: .75rem; border: 0; border-radius: .75rem; }
-#guidedPhotoViewer::backdrop { background: #000b; }
+#guidedPhotoViewer, #guidedFollowups { box-sizing: border-box; width: min(62rem, calc(100vw - 1.5rem)); max-width: none; max-height: 94dvh; padding: .75rem; border: 0; border-radius: .75rem; }
+#guidedPhotoViewer::backdrop, #guidedFollowups::backdrop { background: #000b; }
 .guided-viewer-bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
 .guided-viewer-bar h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 #guidedFullPhoto { display: block; width: 100%; max-height: 76dvh; object-fit: contain; }
@@ -36,3 +36,11 @@
 .guided-viewer-actions { margin-top: .75rem; }
 #guidedPhotoDelete { color: #b7111a; }
 #guidedPhotoError { color: #8c151b; }
+
+#guidedFollowupList { margin-bottom: 1rem; }
+#guidedFollowupList ul { padding-inline-start: 1.2rem; line-height: 1.45; }
+#guidedFollowupList h3 { margin-bottom: .25rem; }
+.guided-viewer-actions form { margin-block: .6rem; }
+.guided-viewer-actions input { box-sizing: border-box; display: block; width: 100%; min-height: 44px; margin: .4rem 0; padding: .5rem; font: inherit; }
+#guidedCameraQuality, .guided-photo-warning { color: #8c3015; }
+.guided-photo-warning { display: block; }
