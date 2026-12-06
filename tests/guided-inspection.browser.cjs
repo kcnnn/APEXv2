@@ -62,6 +62,10 @@ const { chromium } = require('playwright');
                     downspoutNotesChecks: !notes.includes('painted') ? ['Record whether the downspout is painted.'] : [],
                     checks: stage === 'Roof edge' ? ['Photograph the full roof edge.', 'Inspect the downspout.'] : [],
                     gutterChecks: stage === 'Roof edge' ? ['Take a gutter measurement photo.'] : [], differentDownspout };
+                if (sameDownspout) {
+                    assert.match(instructions, /A usable overview and a note such as "no damage" can satisfy an elevation/);
+                    result.checks.push('Photograph a close-up of a relevant feature.');
+                }
                 if (stage === 'Roof edge') result.labels[0] = { photo: 1, subject: 'Gutter', view: 'Close-up' };
                 if (differentDownspout) result.downspoutPhotoChecks = ['Photograph the black round downspout with a tape.'];
                 if (rejectStageRequest) {
@@ -114,7 +118,7 @@ const { chromium } = require('playwright');
             'Record whether the downspout is painted.'
         ]);
         await locator('Notes').fill('Front elevation. Fallback test.');
-        await locator('Checks').getByText('Take a downspout close-up with a readable tape measure.', { exact: true }).waitFor();
+        await locator('Checks').getByText('Show the downspout measurement clearly in a photo.', { exact: true }).waitFor();
         assert.equal(await locator('Checks').locator('li').count(), 2);
         await page.setViewportSize({ width: 320, height: 700 });
         const thumbnail = locator('Photos').getByRole('button', { name: 'Enlarge Front elevation · Overview' });
@@ -170,7 +174,7 @@ const { chromium } = require('playwright');
         assert.equal(await title(), 'Right elevation');
         await locator('UploadInput').setInputFiles(file('same-type.png'));
         await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
-        await locator('Notes').fill('White rectangular downspout on the right.');
+        await locator('Notes').fill('White rectangular downspout on the right. No damage.');
         await waitFor('No follow-ups flagged');
         await locator('Next').click();
         assert.equal(await title(), 'Rear elevation');
