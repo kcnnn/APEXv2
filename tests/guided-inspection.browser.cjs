@@ -35,16 +35,23 @@ const { chromium } = require('playwright');
             if (first.type === 'input_image') {
                 assert.match(first.image_url, /^data:image\/jpeg;base64,/);
                 const measurement = ++photoRequests === 3;
-                result = { summary: measurement ? 'Close-up with readable ruler.' : photoRequests === 2 ? 'Window close-up.' : 'Overview with visible downspout.',
+                result = { summary: measurement ? 'White rectangular downspout with a readable ruler.' : photoRequests === 2 ? 'Window close-up.' : photoRequests === 5 ? 'Black round downspout.' : 'White rectangular downspout.',
                     downspoutVisible: true, downspoutMeasurementVisible: measurement };
             } else {
                 assert.match(instructions, /omit any loose-shingle or repair follow-up based on that lift/);
-                const { notes, photos } = JSON.parse(first.text);
+                const { stage, notes, photos, downspoutReferences } = JSON.parse(first.text);
+                const sameDownspout = stage === 'Right elevation' && photos.length > 0;
+                const differentDownspout = stage === 'Rear elevation' && photos.length > 0;
+                if (sameDownspout || differentDownspout) {
+                    assert.match(downspoutReferences[0].summary, /White rectangular downspout/);
+                }
                 const hasMeasurement = photos.some(photo => photo.downspoutMeasurementVisible);
                 result = { labels: photos.map(({ photo }) => ({ photo, subject: ['', 'Window', 'Downspout'][photo - 1], view: ['Overview', 'Close-up', 'Measurement'][photo - 1] })),
                     downspoutPhotoChecks: hasMeasurement || notes.includes('Fallback')
                         ? [] : ['Photograph the downspout with a readable tape measure.'],
-                    checks: !notes.includes('painted') ? ['Record whether the downspout is painted.'] : [] };
+                    downspoutNotesChecks: !notes.includes('painted') ? ['Record whether the downspout is painted.'] : [],
+                    checks: [], differentDownspout };
+                if (differentDownspout) result.downspoutPhotoChecks = ['Photograph the black round downspout with a tape.'];
                 if (rejectStageRequest) {
                     await route.fulfill({ status: 503, body: '{}' });
                     return;
@@ -149,6 +156,17 @@ const { chromium } = require('playwright');
         assert.equal(await locator('Photos').locator('li').count(), 0);
         await page.reload();
         assert.equal(await title(), 'Right elevation');
+        await locator('UploadInput').setInputFiles(file('same-type.png'));
+        await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
+        await locator('Notes').fill('White rectangular downspout on the right.');
+        await waitFor('No follow-ups flagged');
+        await locator('Next').click();
+        assert.equal(await title(), 'Rear elevation');
+        await locator('UploadInput').setInputFiles(file('different-type.png'));
+        await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
+        await locator('Notes').fill('Black round downspout on the rear.');
+        await locator('Checks').getByText('Photograph the black round downspout with a tape.', { exact: true }).waitFor();
+        await locator('Back').click();
         await locator('Back').click();
         assert.equal(await locator('Photos').locator('li').count(), 3);
         assert.match(await locator('Notes').inputValue(), /3 inches/);
