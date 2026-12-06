@@ -20,7 +20,7 @@
 #guidedPhotos img { display: block; width: 84px; height: 72px; object-fit: cover; border-radius: .4rem; }
 #guidedPhotos figcaption { font-size: .75rem; }
 #guidedPhotos figure { margin: 0; }
-.guided-tools > summary { cursor: pointer; padding-block: 1rem; }
+.guided-report-actions { margin-top: 1.25rem; }
 
 .guided-camera { margin-block: 1rem; }
 .guided-camera video { display: block; width: 100%; max-height: 55dvh; background: #242629; border-radius: .6rem; margin-bottom: .65rem; }

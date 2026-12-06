@@ -104,24 +104,22 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-        import('./inspection-backup.js').then(({mountBackupControls})=>mountBackupControls()).catch(()=>{});
-        const workspace = document.getElementById('fieldWorkspace');
-        if (!workspace) {
-            const tools = document.createElement('aside');
-            tools.className = 'field-toolbar';
-            tools.innerHTML = `<nav aria-label="Inspection workspace"><a href="inspection-workspace.html">← Inspection workspace</a><label>Jump to section<select id="fieldJump"><option value="">Choose section…</option>${sections.map(s => `<option value="${s[1]}">${escape(s[0])}</option>`).join('')}</select></label><a href="inspection-review.html">Review record</a></nav><details id="fieldNotebook"><summary>Field notebook · type or dictate an observation</summary><div id="fieldNoteMount"></div></details>`;
-            document.body.prepend(tools);
-            document.getElementById('fieldJump').addEventListener('change', async event => {
-                if (!event.target.value) return;
-                const results = await InspectionStore.flush();
-                if (results.some(result => result === false)) return;
-                location.href = event.target.value;
-            });
-        }
         const error = document.createElement('div');
         error.className = 'field-save-error'; error.hidden = true; error.setAttribute('role', 'alert');
         document.body.prepend(error);
         window.addEventListener('inspection-save-error', event => { error.textContent = event.detail; error.hidden = false; });
+        if (document.getElementById('guidedInspection')) return;
+        import('./inspection-backup.js').then(({mountBackupControls})=>mountBackupControls()).catch(()=>{});
+        const tools = document.createElement('aside');
+        tools.className = 'field-toolbar';
+        tools.innerHTML = `<nav aria-label="Inspection workspace"><a href="inspection-workspace.html">← Inspection workspace</a><label>Jump to section<select id="fieldJump"><option value="">Choose section…</option>${sections.map(s => `<option value="${s[1]}">${escape(s[0])}</option>`).join('')}</select></label><a href="inspection-review.html">Review record</a></nav><details id="fieldNotebook"><summary>Field notebook · type or dictate an observation</summary><div id="fieldNoteMount"></div></details>`;
+        document.body.prepend(tools);
+        document.getElementById('fieldJump').addEventListener('change', async event => {
+            if (!event.target.value) return;
+            const results = await InspectionStore.flush();
+            if (results.some(result => result === false)) return;
+            location.href = event.target.value;
+        });
         document.getElementById('fieldNoteMount').innerHTML = formMarkup();
         const form = document.getElementById('fieldNoteForm');
         const field = name => form.elements.namedItem(name);
@@ -630,71 +628,5 @@
             event.preventDefault();
             if ((await InspectionStore.flush()).every(Boolean)) location.href = link.href;
         });
-        if (workspace) {
-            const propertyForm = document.getElementById('fieldProperty');
-            const record = InspectionStore.get();
-            ['address', 'claim', 'inspector'].forEach(key => { propertyForm.elements[key].value = record.property?.[key] || ''; });
-            propertyForm.addEventListener('input', () => {
-                InspectionStore.property(Object.fromEntries(new FormData(propertyForm)));
-            });
-            const render = () => {
-                const expanded = new Map([...document.querySelectorAll('[data-section-details]')].map(item => [item.dataset.sectionDetails, item.open]));
-                const record = InspectionStore.get();
-                const photos = Object.values(record.photos);
-                document.getElementById('fieldRecordCount').textContent = `${photos.length} photos · ${Object.keys(record.observations).length} observations`;
-                document.getElementById('fieldSections').innerHTML = sections.map(([name, url, items], i) => {
-                    const count = photos.filter(photo => photo.section === name).length;
-                    const notes = Object.values(record.observations).filter(note => note.section === name).length;
-                    const status = sectionProgress(record, name);
-                    const open = expanded.has(name) ? expanded.get(name) : !matchMedia('(max-width:580px)').matches;
-                    return `<article class="field-section-card"><div class="field-card-top"><span class="field-number">${String(i + 1).padStart(2, '0')}</span><span class="field-status">${escape(status)}</span></div><h2><a href="${url}">${escape(name)} <span aria-hidden="true">↗</span></a></h2><p>${count} photos · ${notes} notes</p><details class="field-card-details" data-section-details="${escape(name)}" ${open ? 'open' : ''}><summary>Steps & observations<span aria-hidden="true">+</span></summary><div class="field-step-links">${items.map((label, index) => {
-                        const present = Object.values(record.photos).find(photo => photo.section === name && photo.label === label);
-                        const testRecorded = label === 'Brittle test' && Object.values(record.observations).some(note => note.section === name && note.brittleTest);
-                        const absent = record.absences[`${name}:${label}`] || record.absences[`${name}:${label.toLowerCase()}`];
-                        return `<a href="${name==='Hail documentation' && InspectionStore.hailSteps().length ? InspectionStore.hailSteps()[index].url : label === 'Brittle test' ? 'brittle-test.html' : `${url}?item=${index}`}">${escape(label)}<span>${present?.storageStatus === 'failed' ? 'Save failed' : present ? 'Captured' : testRecorded ? 'Recorded' : label === 'Brittle test' ? 'Not recorded' : absent ? 'Not present' : 'No photo'}</span></a>`;
-                    }).join('')}</div><button class="field-text-button" data-note-section="${escape(name)}">+ Add observation</button></details></article>`;
-                }).join('');
-                const notes = Object.values(record.observations).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-                document.getElementById('fieldSavedNotes').innerHTML = notes.length ? notes.map(note => {
-                    const ids=[...new Set([note.photoId,...Object.values(note.brittleTest?.photos || {}).flat()].filter(Boolean))];
-                    const thumbs=ids.filter(id=>record.photos[id]?.thumbnail).slice(0,4).map(id=>`<img src="${escape(record.photos[id].thumbnail)}" alt="${escape(record.photos[id].label)}" loading="lazy">`).join('');
-                    const body=narrative(note), brief=body.length>220 ? body.slice(0,217)+'…' : body;
-                    return `<article class="field-saved-note field-compact-note"><div><span class="field-eyebrow">${escape(note.section)} · INSPECTOR NOTE</span><h3>${escape(note.location || note.component || 'Reference observation')}</h3>${thumbs ? `<div class="field-note-thumbnails">${thumbs}</div>` : ''}<p>${escape(brief)}</p><small>${new Date(note.updatedAt).toLocaleString()}</small>${body.length>220 || note.aiReview || note.reviewCorrections?.length ? `<details><summary>Full note &amp; AI details</summary><p>${escape(body)}</p>${note.aiReview ? `<p>AI review: ${escape(note.aiReview.summary)}</p><ul>${note.aiReview.checks.map(c=>`<li>${escape(c)}</li>`).join('')}</ul>` : ''}${note.reviewCorrections?.length ? `<p>${note.reviewCorrections.length} inspector correction(s) retained in note history.</p>` : ''}</details>` : ''}</div><div class="field-actions"><button type="button" class="field-button" data-edit-note="${escape(note.id)}">Edit</button><button type="button" class="field-button field-delete-note" data-delete-note="${escape(note.id)}">Delete observation</button></div></article>`;
-                }).join('') : '<p class="field-help">No saved observations yet. Add a note as you inspect; you can return and edit it later.</p>';
-                const deleted=Object.entries(record.deletedItems || {}).filter(([,entry])=>entry.kind==='observations');
-                if(deleted.length) document.getElementById('fieldSavedNotes').insertAdjacentHTML('beforeend',`<details class="field-deleted-notes"><summary>Deleted observations (${deleted.length}) · Restore</summary>${deleted.map(([token,entry])=>`<article class="field-saved-note"><p>${escape(narrative(entry.item))}</p><button type="button" class="field-button" data-restore-note="${escape(token)}">Restore observation</button></article>`).join('')}</details>`);
-            };
-            const deleteStatus=document.createElement('p');deleteStatus.className='field-help';deleteStatus.id='fieldDeleteNoteStatus';deleteStatus.setAttribute('role','status');deleteStatus.tabIndex=-1;
-            document.getElementById('fieldSavedNotes').before(deleteStatus);
-            render(); window.addEventListener('inspection-record-changed', render); window.addEventListener('storage', render);
-            workspace.addEventListener('click', event => {
-                const remove=event.target.closest('[data-delete-note]'), restore=event.target.closest('[data-restore-note]');
-                if(remove || restore) {
-                    try {
-                        if(restore) {InspectionStore.restoreReviewItem(restore.dataset.restoreNote);deleteStatus.textContent='Observation restored.';}
-                        else {
-                            if(!confirm('Delete this observation and its attached AI findings/research? Its photo will stay. You can restore it under Deleted observations.')) return;
-                            InspectionStore.deleteReviewItem('observations',remove.dataset.deleteNote);
-                            deleteStatus.textContent='Observation deleted. Its photo was kept. Use Deleted observations below to undo.';
-                        }
-                    } catch(error) {deleteStatus.textContent=error.message || 'The change could not be saved.';}
-                    deleteStatus.focus();return;
-                }
-                const edit = event.target.closest('[data-edit-note]');
-                if (edit) window.InspectionField.editNote(InspectionStore.get().observations[edit.dataset.editNote]);
-                const add = event.target.closest('[data-note-section]');
-                if (add) {
-                    if (InspectionStore.get().notes.fieldDraft && !confirm('Start a new draft here? The existing draft will be replaced; saved observations are kept.')) return;
-                    window.InspectionField.editNote({ section: add.dataset.noteSection }); update();
-                }
-            });
-            document.getElementById('fieldExport').addEventListener('click', async () => {
-                await InspectionStore.flush();
-                const record = InspectionStore.get();
-                const {deletedItems, ...activeRecord} = record;
-                const blob = new Blob([JSON.stringify({ ...activeRecord, exportNote: 'Active metadata and inspector notes only. Deleted items are excluded. Original photos remain on this device.' }, null, 2)], { type: 'application/json' });
-                const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'apex-inspection-notes.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-            });
-        }
     });
 })();

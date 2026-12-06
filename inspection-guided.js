@@ -223,7 +223,7 @@ function controls() {
     const cameraActive = openingCamera || !!cameraStream;
     const busy = importing || cameraActive || microphoneActive;
     ui.Back.disabled = index === 0 || busy;
-    ui.OpenFollowups.disabled = busy;
+    ui.OpenFollowups.disabled = busy || store.isSaving();
     ui.Camera.disabled = ui.Upload.disabled = busy;
     ui.Mic.disabled = cameraActive || importing || !(window.SpeechRecognition || window.webkitSpeechRecognition);
     ui.Shutter.disabled = !ui.Preview.videoWidth || importing || takingPhoto;
@@ -237,7 +237,7 @@ function mount(focus = false) {
     ui.Notes.value = store.get().observations[noteId(stage)]?.details || '';
     ui.CaptureStatus.textContent = ui.NavStatus.textContent = ui.CameraQuality.textContent = '';
     ui.MicStatus.textContent = (window.SpeechRecognition || window.webkitSpeechRecognition)
-        ? '' : 'Dictation is unavailable in this browser. You can type in Stage notes.';
+        ? '' : 'Dictation is unavailable in this browser. You can type your observations.';
     ui.Next.textContent = index === stages.length - 1 ? 'Review open items' : `Next · ${stages[index + 1].title}`;
     controls();
     renderPhotos();
@@ -745,7 +745,7 @@ ui.Mic.onclick = () => {
     };
     session.onerror = () => {
         if (recognition !== session) return;
-        ui.MicStatus.textContent = 'Dictation was interrupted. Try the microphone again or type in Stage notes.';
+        ui.MicStatus.textContent = 'Dictation was interrupted. Try the microphone again or type your observations.';
     };
     session.onend = () => finishDictation(session);
     try {
@@ -764,6 +764,7 @@ ui.Mic.onclick = () => {
 
 window.addEventListener('inspection-record-changed', () => {
     renderPhotos();
+    controls();
     scheduleCheck();
 });
 window.addEventListener('storage', () => {
@@ -772,6 +773,7 @@ window.addEventListener('storage', () => {
         return;
     }
     renderPhotos();
+    controls();
     scheduleCheck();
 });
 mount();
