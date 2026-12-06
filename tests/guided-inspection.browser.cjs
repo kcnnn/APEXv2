@@ -46,7 +46,9 @@ const { chromium } = require('playwright');
                 assert.match(first.image_url, /^data:image\/jpeg;base64,/);
                 const measurement = ++photoRequests === 3;
                 result = { summary: measurement ? 'White rectangular downspout with a readable ruler.' : photoRequests === 2 ? 'Window close-up.' : photoRequests === 5 ? 'Black round downspout.' : 'White rectangular downspout.',
-                    downspoutVisible: photoRequests !== 6, downspoutMeasurementVisible: measurement, gutterVisible: photoRequests === 1 };
+                    downspoutVisible: photoRequests < 6, downspoutMeasurementVisible: measurement, gutterVisible: photoRequests === 1,
+                    visibleDamage: [5, 6].includes(photoRequests)
+                        ? [{ description: 'siding puncture left of the window', needsCloseUp: photoRequests === 5 }] : [] };
             } else {
                 assert.match(instructions, /omit any loose-shingle or repair follow-up based on that lift/);
                 const { stage, notes, photos, downspoutReferences } = JSON.parse(first.text);
@@ -61,7 +63,8 @@ const { chromium } = require('playwright');
                         ? [] : ['Photograph the downspout with a readable tape measure.'],
                     downspoutNotesChecks: !notes.includes('painted') ? ['Record whether the downspout is painted.'] : [],
                     checks: stage === 'Roof edge' ? ['Photograph the full roof edge.', 'Inspect the downspout.'] : [],
-                    gutterChecks: stage === 'Roof edge' ? ['Take a gutter measurement photo.'] : [], differentDownspout };
+                    gutterChecks: stage === 'Roof edge' ? ['Take a gutter measurement photo.'] : [], differentDownspout,
+                    damageCloseUps: differentDownspout && photos.length === 1 ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
                 if (sameDownspout) {
                     assert.match(instructions, /A usable overview and a note such as "no damage" can satisfy an elevation/);
                     result.checks.push('Photograph a close-up of a relevant feature.');
@@ -181,7 +184,12 @@ const { chromium } = require('playwright');
         await locator('UploadInput').setInputFiles(file('different-type.png'));
         await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
         await locator('Notes').fill('Black round downspout on the rear.');
+        const puncturePrompt = 'Take a close-up of the siding puncture left of the window.';
+        await locator('Checks').getByText(puncturePrompt, { exact: true }).waitFor();
+        await locator('UploadInput').setInputFiles(file('siding-puncture-closeup.png'));
+        await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
         await locator('Checks').getByText('Photograph the black round downspout with a tape.', { exact: true }).waitFor();
+        assert.equal(await locator('Checks').getByText(puncturePrompt, { exact: true }).count(), 0);
         await locator('Back').click();
         await locator('Back').click();
         assert.equal(await locator('Photos').locator('li').count(), 3);
