@@ -136,6 +136,7 @@ setupDownload('reviewDownloadPhotos', async () => {
 });
 
 setupDownload('reviewDownloadReport', async () => {
+    await window.refreshReportSummary?.();
     download(await createReport(), 'APEX-inspection-report.html');
     return 'Report downloaded.';
 });

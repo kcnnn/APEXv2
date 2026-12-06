@@ -171,6 +171,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('reviewPrint').addEventListener('click', async event => {
         const button = event.currentTarget; button.disabled = true; button.textContent = 'Preparing photos…';
         await InspectionStore.flush();
+        await window.refreshReportSummary?.();
         await Promise.all([...document.querySelectorAll('[data-photo]')].map(async image => {
             try { const original = await InspectionStore.getPhoto(image.dataset.photo); if (original) { image.src = original; await image.decode(); } } catch { /* Keep thumbnail. */ }
         }));

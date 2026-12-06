@@ -28,6 +28,16 @@ const { chromium } = require('playwright');
             const { input, instructions, model, store } = route.request().postDataJSON();
             assert.equal(model, 'gpt-4.1');
             assert.equal(store, false);
+            if (instructions.startsWith('Rewrite each property inspection entry')) {
+                const source = JSON.parse(input[0].content);
+                const items = source.map(({ id, details }) => ({
+                    id, text: details === 'drip edge painted has felt underlayment single layer shingle'
+                        ? 'The drip edge is painted. The roof has felt underlayment and a single layer of shingles.' : details
+                }));
+                await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant',
+                    content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] } });
+                return;
+            }
             assert.match(instructions, /A lifted edge or exposed underside alone does not show a loose shingle/);
             assert.equal(route.request().headers().authorization, 'Bearer sk-proj-synthetic-test-key');
             const [first] = input[0].content;
@@ -171,7 +181,12 @@ const { chromium } = require('playwright');
         assert.equal(await locator('Photos').locator('li').count(), 3);
         assert.match(await locator('Notes').inputValue(), /3 inches/);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await page.evaluate(() => InspectionStore.saveObservation({
+            section: 'Roof edge', details: 'drip edge painted has felt underlayment single layer shingle'
+        }));
         await page.goto(new URL('inspection-review.html', page.url()).href);
+        await page.locator('#reviewSummaryBody').getByText('The drip edge is painted. The roof has felt underlayment and a single layer of shingles.').waitFor();
+        assert.match(await page.locator('#reviewSummaryBody').innerText(), /3 inches/);
         assert.match(await page.locator('#reviewContent').innerText(), /3 inches/);
         assert.match(await page.locator('#reviewContent').innerText(), /Front elevation · Downspout · Measurement/);
         const zipReady = page.waitForEvent('download');
@@ -189,6 +204,7 @@ const { chromium } = require('playwright');
         const reportHtml = readFileSync(await report.path(), 'utf8');
         assert.match(reportHtml, /Front elevation · Downspout · Measurement/);
         assert.match(reportHtml, /data:image/);
+        assert.match(reportHtml, /The drip edge is painted\. The roof has felt underlayment and a single layer of shingles\./);
         assert.doesNotMatch(reportHtml, /<script\b/);
         await page.evaluate(async png => {
             const data = `data:image/png;base64,${png}`;
