@@ -92,7 +92,7 @@ function evidence(stage = current()) {
             }
         }
     }
-    const signature = JSON.stringify([8, record.id, stage.key, photos.map(([id, photo]) => [
+    const signature = JSON.stringify([9, record.id, stage.key, photos.map(([id, photo]) => [
         id, photo.revision || photo.capturedAt, photo.storageStatus
     ]), transcript, downspoutReferences, earlierMeasurementPhotos.map(([id, photo]) => [id, photo.revision || photo.capturedAt]),
         priorGutters, earlierGutterPhotos.map(({ id, photo }) => [id, photo.revision || photo.capturedAt])]);
@@ -406,15 +406,33 @@ async function hasMatchingDamageDetail(photos, sourceIndex, description, transcr
             content.push({ type: 'text', text: `Candidate photo ${index + 1}:` }, await damagePhotoEvidence(candidate));
         }
         const result = await askOpenAI(
-            'Verify whether an existing candidate photo already documents the flagged damage described in the inspector’s notes or shown in the reference photo, when provided. Compare the images directly. Use component position, nearby landmarks, and inspector notes to match the same spot across wide and tight views. For example, a close view of a door dent at the lower-right corner can satisfy a wider door photo even if the detail was labeled only Door. A whole-door image or a close-up label alone is not enough: the specific dent or mark at the reported location must be visibly discernible. A different dent on the same door or a crop where the mark cannot be seen does not count. Notes are context, not photographic evidence. Return only JSON with matchingPhoto set to the 1-based candidate number or null, damageClearlyVisible set to true only when the actual mark and location are visible, and visualEvidence describing that mark and its position. If uncertain use null and false.',
+            'Verify whether an existing candidate photo already documents the flagged damage described in the inspector’s notes or shown in the reference photo, when provided. Compare the images directly. Use component position, nearby landmarks, and inspector notes to match the same spot across wide and tight views. For example, a close view of a door dent at the lower-right corner can satisfy a wider door photo even if the detail was labeled only Door. A whole-door image or a close-up label alone is not enough: the specific dent or mark at the reported location must be visibly discernible. A different dent on the same door or a crop where the mark cannot be seen does not count. Notes are context, not photographic evidence. Return only JSON with matchingPhoto set to the 1-based candidate number or null, damageClearlyVisible set to true only when the actual mark and location are visible, closeViewOfDamage set to true only when the photo is framed on the damage area rather than just showing the whole component, and visualEvidence describing that mark and its position. For inspector-reported mechanical denting or mechanical damage, a match must be a close view of the specific damage. If uncertain use null and false.',
             content, signal);
         if (result?.matchingPhoto === null) continue;
         if (!Number.isInteger(result?.matchingPhoto) || result.matchingPhoto < 1 || result.matchingPhoto > candidates.length) {
             throw new Error('The damage photo comparison was incomplete. Retry the stage check.');
         }
-        if (result.damageClearlyVisible === true && typeof result.visualEvidence === 'string' && result.visualEvidence.trim()) return true;
+        const requiresDamageView = /\bmechanical (?:dents?|denting|damage)\b/i.test(description);
+        if (result.damageClearlyVisible === true && (!requiresDamageView || result.closeViewOfDamage === true) &&
+            typeof result.visualEvidence === 'string' && result.visualEvidence.trim()) return true;
     }
     return false;
+}
+
+function mechanicalDamageFromNotes(transcript) {
+    for (const match of transcript.matchAll(/\bmechanical\s+(dents?|denting)(?:\s+damage)?\b|\bmechanical\s+damage\b/gi)) {
+        const preceding = transcript.slice(0, match.index);
+        if (/\b(?:no|without|denies|not)(?:\s+(?:visible|any|apparent|signs?\s+of))*\s*$/i.test(preceding)) continue;
+        const remainder = transcript.slice(match.index + match[0].length);
+        const location = /^\s*(?:on|at|in|near|to)\s+(?:the\s+)?((?:(?:lower|bottom|upper|top|right|left|hand|center|middle)[ -]+)*(?:corner|edge|side|center|middle))\s+of\s+(?:the\s+)?(?:[\w-]+\s+){0,3}?(door|siding|gutter|downspout|fascia|panel|trim|window frame)\b/i.exec(remainder);
+        if (location) return `mechanical ${match[1] || 'damage'} at the ${location[1]} of the ${location[2]}`.toLowerCase();
+        // Leave component-first wording to the existing dent parser when possible.
+        const componentFirst = dictatedDent(transcript);
+        if (componentFirst) return componentFirst;
+        const component = /^\s*(?:on|at|in|near|to)\s+(?:the\s+)?(?:[\w-]+\s+){0,3}?(door|siding|gutter|downspout|fascia|panel|trim|window frame)\b/i.exec(remainder)?.[1];
+        return `mechanical ${match[1] || 'damage'}${component ? ` on the ${component}` : ''}`.toLowerCase();
+    }
+    return null;
 }
 
 function dictatedDent(transcript) {
@@ -548,9 +566,10 @@ async function runCheck(snapshot, signal) {
         if (!quote || !description || !snapshot.transcript.toLowerCase().includes(quote.toLowerCase())) continue;
         reportedDescriptions.push(description);
     }
-    const fallbackDent = dictatedDent(snapshot.transcript);
-    if (fallbackDent && !reportedDescriptions.some(description => /\bdent(?:s|ing)?\b/i.test(description))) {
-        reportedDescriptions.push(fallbackDent);
+    const fallbackDamage = mechanicalDamageFromNotes(snapshot.transcript) || dictatedDent(snapshot.transcript);
+    if (fallbackDamage && !reportedDescriptions.some(description =>
+        /\bdent(?:s|ing)?\b|\bmechanical damage\b/i.test(description))) {
+        reportedDescriptions.push(fallbackDamage);
     }
     for (const description of reportedDescriptions) {
         const key = description.toLowerCase();

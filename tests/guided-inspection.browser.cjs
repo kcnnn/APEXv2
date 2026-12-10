@@ -47,14 +47,14 @@ const { chromium } = require('playwright');
                 let matchingPhoto = 1;
                 if (description === 'dent at the lower-right corner of the door') {
                     matchingPhoto = images.length === 2 ? 2 : null;
-                } else if (description.includes('mechanical dents')) {
+                } else if (description.includes('mechanical dent')) {
                     matchingPhoto = 1;
                 } else {
                     assert.equal(images.length, 2);
                     assert.equal(description, 'siding puncture left of the window');
                 }
                 await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant',
-                    content: [{ type: 'output_text', text: JSON.stringify({ matchingPhoto, damageClearlyVisible: matchingPhoto !== null && !description.includes("mechanical dents"), visualEvidence: "The mark is visible at the specified location." }) }] }] } });
+                    content: [{ type: 'output_text', text: JSON.stringify({ matchingPhoto, damageClearlyVisible: matchingPhoto !== null, closeViewOfDamage: !description.includes("mechanical dent"), visualEvidence: "The mark is visible at the specified location." }) }] }] } });
                 return;
             }
             if (instructions.startsWith('Look specifically for a downspout')) {
@@ -93,7 +93,7 @@ const { chromium } = require('playwright');
                     reportedDamage: notes.includes('small dent at the lower-right corner of the door') ?
                         [{ quote: 'small dent at the lower-right corner of the door', description: 'dent at the lower-right corner of the door' }] : [],
                     damageCloseUps: differentDownspout ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
-                if (notes.includes('front metal door has mechanical dents')) {
+                if (notes.includes('mechanical denting damage to the bottom right corner')) {
                     result.checks.push('No actionable follow-ups; overview and noted damage are documented.');
                     result.downspoutPhotoChecks = [];
                     result.reportedDamage = [];
@@ -144,8 +144,8 @@ const { chromium } = require('playwright');
         await locator('Done').click();
         await waitFor('then dictate or type');
         assert.equal(photoRequests, 0);
-        await locator('Notes').fill('Front elevation no hail damage front metal door has mechanical dents on bottom right corner');
-        await locator('Checks').getByText('Take a close-up of the mechanical dents at the bottom right corner on the door.', { exact: true }).waitFor();
+        await locator('Notes').fill('Front elevation no hail damage there is mechanical denting damage to the bottom right corner of the front metal door');
+        await locator('Checks').getByText('Take a close-up of the mechanical denting at the bottom right corner of the door.', { exact: true }).waitFor();
         await locator('Checks').getByText('Photograph the downspout with a readable tape measure.', { exact: true }).waitFor();
         assert.doesNotMatch(await locator('Checks').innerText(), /No actionable follow-ups/);
         await locator('Notes').fill('Front elevation. No damage noted to the windows.');
