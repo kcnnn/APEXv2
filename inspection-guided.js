@@ -23,6 +23,7 @@ const ui = Object.fromEntries(
 const recordId = store.get().id;
 const setting = 'apex-guided-openai';
 const photoReviews = new Map();
+const downspoutScans = new Map();
 let index = Math.max(0, stages.findIndex(stage => stage.key === store.get().notes.guidedStage));
 let importing = false;
 const stageReviews = new Map();
@@ -91,7 +92,7 @@ function evidence(stage = current()) {
             }
         }
     }
-    const signature = JSON.stringify([4, record.id, stage.key, photos.map(([id, photo]) => [
+    const signature = JSON.stringify([5, record.id, stage.key, photos.map(([id, photo]) => [
         id, photo.revision || photo.capturedAt, photo.storageStatus
     ]), transcript, downspoutReferences, earlierMeasurementPhotos.map(([id, photo]) => [id, photo.revision || photo.capturedAt]),
         priorGutters, earlierGutterPhotos.map(({ id, photo }) => [id, photo.revision || photo.capturedAt])]);
@@ -337,6 +338,22 @@ async function inspectPhoto(id, photo, signal) {
     return result;
 }
 
+async function scanForDownspout(id, photo, signal) {
+    const key = `${id}:${photo.revision || photo.capturedAt}`;
+    if (downspoutScans.has(key)) return downspoutScans.get(key);
+    const image = await store.getPhoto(id) || photo.thumbnail;
+    const { mediaType, base64Data } = parseDataUrl(await window.resizeImageForAPI(image, 2400, 2400));
+    const result = await askOpenAI(
+        'Look specifically for a downspout in this elevation photo. Trace both outside corners and wall edges from the eaves or gutter toward the ground. Look for narrow vertical drain pipes, elbows or offsets, including pipes painted the same color as the siding or partly obscured. A visible segment is enough when its shape or connection identifies it as a downspout. Distinguish it from corner trim, shadows, and conduit. Return only JSON with downspoutVisible (boolean) and summary (a short description of the visual evidence and any clearly visible color or type). Use false if the photo does not show identifiable evidence.',
+        [{ type: 'image', source: { type: 'base64', media_type: mediaType, data: base64Data } }], signal);
+    if (typeof result?.downspoutVisible !== 'boolean' || typeof result.summary !== 'string' ||
+        (result.downspoutVisible && !result.summary.trim())) {
+        throw new Error('The focused downspout check was incomplete. Retry the stage check.');
+    }
+    downspoutScans.set(key, result);
+    return result;
+}
+
 const stageEvidence = {
     edge: 'Roof edge overview and underlayment details when applicable. Ask about gutters only with visible gutter evidence.',
     roof: 'Wide views that document each safely accessible roof slope.',
@@ -353,6 +370,16 @@ async function runCheck(snapshot, signal) {
     const assessments = [];
     for (const [id, photo] of photos) {
         assessments.push({ photo: assessments.length + 1, ...await inspectPhoto(id, photo, signal) });
+    }
+    if (snapshot.stage.elevationKey && !assessments.some(photo => photo.downspoutVisible)) {
+        for (const [index, [id, photo]] of photos.entries()) {
+            const scan = await scanForDownspout(id, photo, signal);
+            if (scan.downspoutVisible) {
+                assessments[index].downspoutVisible = true;
+                assessments[index].summary += ` ${scan.summary}`;
+                break;
+            }
+        }
     }
     const downspoutReferences = [...snapshot.downspoutReferences];
     if (assessments.some(photo => photo.downspoutVisible)) {
@@ -412,7 +439,7 @@ async function runCheck(snapshot, signal) {
     }
     if ((snapshot.stage.elevationKey || snapshot.stage.key === 'edge') && hasVisibleDownspout) {
         if (!hasMeasurement && !hasOtherMeasurement && !photoChecks.length) {
-            photoChecks.push('Show the downspout measurement clearly in a photo.');
+            photoChecks.push('Photograph the downspout with a readable tape measure.');
         }
     }
     const subjects = new Map();

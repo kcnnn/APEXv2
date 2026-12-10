@@ -23,6 +23,7 @@ const { chromium } = require('playwright');
         });
 
         let photoRequests = 0;
+        let focusedScans = 0;
         let rejectStageRequest = false;
         await page.route('https://api.openai.com/v1/responses', async route => {
             const { input, instructions, model, store } = route.request().postDataJSON();
@@ -38,6 +39,13 @@ const { chromium } = require('playwright');
                     content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] } });
                 return;
             }
+            if (instructions.startsWith('Look specifically for a downspout')) {
+                focusedScans++;
+                const result = { downspoutVisible: true, summary: 'White rectangular downspout at the left corner.' };
+                await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant',
+                    content: [{ type: 'output_text', text: JSON.stringify(result) }] }] } });
+                return;
+            }
             assert.match(instructions, /A lifted edge or exposed underside alone does not show a loose shingle/);
             assert.equal(route.request().headers().authorization, 'Bearer sk-proj-synthetic-test-key');
             const [first] = input[0].content;
@@ -46,7 +54,7 @@ const { chromium } = require('playwright');
                 assert.match(first.image_url, /^data:image\/jpeg;base64,/);
                 const measurement = ++photoRequests === 3;
                 result = { summary: measurement ? 'White rectangular downspout with a readable ruler.' : photoRequests === 2 ? 'Window close-up.' : photoRequests === 5 ? 'Black round downspout.' : 'White rectangular downspout.',
-                    downspoutVisible: photoRequests < 6, downspoutMeasurementVisible: measurement, gutterVisible: photoRequests === 1,
+                    downspoutVisible: photoRequests >= 3 && photoRequests < 6, downspoutMeasurementVisible: measurement, gutterVisible: photoRequests === 1,
                     visibleDamage: [5, 6].includes(photoRequests)
                         ? [{ description: 'siding puncture left of the window', needsCloseUp: photoRequests === 5 }] : [] };
             } else {
@@ -114,6 +122,7 @@ const { chromium } = require('playwright');
         await locator('Notes').fill('Front elevation. No damage noted to the windows.');
         await locator('Checks').getByText('Record whether the downspout is painted.', { exact: true }).waitFor();
         assert.equal(await locator('Status').textContent(), '');
+        assert.equal(focusedScans, 1);
         assert.match(await locator('Photos').innerText(), /Front elevation · Overview/);
         assert.match(await locator('Photos').innerText(), /Front elevation · Window · Close-up/);
         assert.deepEqual(await locator('Checks').locator('li').allTextContents(), [
@@ -121,7 +130,7 @@ const { chromium } = require('playwright');
             'Record whether the downspout is painted.'
         ]);
         await locator('Notes').fill('Front elevation. Fallback test.');
-        await locator('Checks').getByText('Show the downspout measurement clearly in a photo.', { exact: true }).waitFor();
+        await locator('Checks').getByText('Photograph the downspout with a readable tape measure.', { exact: true }).waitFor();
         assert.equal(await locator('Checks').locator('li').count(), 2);
         await page.setViewportSize({ width: 320, height: 700 });
         const thumbnail = locator('Photos').getByRole('button', { name: 'Enlarge Front elevation · Overview' });
