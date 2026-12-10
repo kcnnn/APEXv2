@@ -26,6 +26,13 @@ async function originalTransaction(key, value) {
     });
 }
 
+function damageCaptureLabel(stageTitle, description) {
+    if (/\bdoor\b/i.test(description) && /\bmechanical (?:damage|dents?|denting)\b/i.test(description)) {
+        return `${stageTitle} · Door · Mechanical damage`;
+    }
+    return `${stageTitle} · ${description[0].toUpperCase()}${description.slice(1)} · Close-up`;
+}
+
 function normalizeGuidedPhotoLabel(label) {
     return label.replace(/^Roof overview(?:\s+overview)+\b/i, 'Roof overview');
 }
@@ -49,6 +56,10 @@ function readInspectionRecord() {
         delete record.sectionStates.Ridge;
         for(const photo of Object.values(record.photos || {})) {
             if (typeof photo.guidedLabel === 'string') photo.guidedLabel = normalizeGuidedPhotoLabel(photo.guidedLabel);
+            const captureStage = /^(.*?) · Photo \d+$/.exec(photo.label || '')?.[1];
+            if (captureStage && typeof photo.damageTarget === 'string' && photo.damageTarget.trim() && !photo.guidedLabelEdited) {
+                photo.guidedLabel = damageCaptureLabel(captureStage, photo.damageTarget.trim());
+            }
             if(photo.hailSlopeId && photo.hailStep) {
                 const slope=record.notes?.hailSlopes?.find(s=>s.id===photo.hailSlopeId);
                 if(slope)photo.label=`${slope.name} · ${photo.hailStep}`;
@@ -189,6 +200,7 @@ window.InspectionStore = {
         save.finally(() => pendingInspectionSaves.delete(save));
         return save;
     },
+    damageCaptureLabel,
     editPhotoLabel(recordId, id, label) {
         const record = readInspectionRecord();
         const photo = record.photos[id];

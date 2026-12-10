@@ -49,7 +49,18 @@
         const hasInterview = section === 'Interview' && !!record.notes?.insuredInterview;
         return hasPhoto || hasNote || hasAbsence || hasInterview ? 'In progress' : 'Not started';
     };
-    window.InspectionField = { sections, escape, narrative, currentSection, sectionProgress, componentsBySection };
+    function guidedStageFor(item, fallback = 'front') {
+        if (item.section === 'Elevations') {
+            const direction = (item.elevationKey || /^(front|right|rear|back|left)\b/i.exec(item.location || item.label || '')?.[1] || '').toLowerCase();
+            return ['front', 'right', 'rear', 'left'].includes(direction) ? direction : direction === 'back' ? 'rear' : fallback;
+        }
+        return { 'Roof edge': 'edge', Shingles: 'shingles', 'Roof overview': 'roof', Accessories: 'accessories',
+            'Hail documentation': 'hail', Miscellaneous: 'misc', Interview: 'interview' }[item.section] || 'front';
+    }
+    function guidedUrl(item, params = {}) {
+        return 'inspection-workspace.html?' + new URLSearchParams({ stage: guidedStageFor(item), ...params });
+    }
+    window.InspectionField = { sections, escape, narrative, currentSection, sectionProgress, componentsBySection, guidedStageFor, guidedUrl };
 
     function formMarkup() {
         return `<form id="fieldNoteForm" class="field-form">
@@ -108,7 +119,7 @@
         error.className = 'field-save-error'; error.hidden = true; error.setAttribute('role', 'alert');
         document.body.prepend(error);
         window.addEventListener('inspection-save-error', event => { error.textContent = event.detail; error.hidden = false; });
-        if (document.getElementById('guidedInspection')) return;
+        if (document.getElementById('guidedInspection') || document.getElementById('reviewContent')) return;
         const tools = document.createElement('aside');
         tools.className = 'field-toolbar';
         tools.innerHTML = `<nav aria-label="Inspection workspace"><a href="inspection-workspace.html">← Inspection workspace</a><label>Jump to section<select id="fieldJump"><option value="">Choose section…</option>${sections.map(s => `<option value="${s[1]}">${escape(s[0])}</option>`).join('')}</select></label><a href="inspection-review.html">Review record</a></nav><details id="fieldNotebook"><summary>Field notebook · type or dictate an observation</summary><div id="fieldNoteMount"></div></details>`;

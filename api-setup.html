@@ -114,7 +114,7 @@
                 setAPIKey(apiKey);
                 showAPIKeyStatus('saved');
                 
-                // Redirect to elevation photos after a short delay
+                // Return to the workspace after a short delay
                 setTimeout(() => {
                     window.location.href = setupDestination();
                 }, 2000);
@@ -124,13 +124,17 @@
         }
         
         function setupDestination() {
-            return new URLSearchParams(location.search).get('return') === 'inspection-workspace.html'
-                ? 'inspection-workspace.html'
-                : 'elevation-photos.html';
+            const input = new URLSearchParams(location.search);
+            const requested = new URLSearchParams();
+            for (const name of ['stage', 'note', 'photo']) {
+                if (input.has(name)) requested.set(name, input.get(name));
+            }
+            const query = requested.toString();
+            return query ? 'inspection-workspace.html?' + query : 'inspection-workspace.html';
         }
 
         function skipSetup() {
-            // Redirect to elevation photos without API key
+            // Return to the workspace without API key
             window.location.href = setupDestination();
         }
         

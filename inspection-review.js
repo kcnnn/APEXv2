@@ -9,7 +9,7 @@ function renderInspectionReview() {
     document.getElementById('reviewDate').textContent = new Date(record.updatedAt || record.startedAt).toLocaleString();
     document.getElementById('reviewCount').textContent = `${photos.length} photos · ${notes.length} inspector observations`;
     document.getElementById('reviewProperty').textContent = [record.property?.address, record.property?.claim && `Reference: ${record.property.claim}`, record.property?.inspector && `Inspector: ${record.property.inspector}`].filter(Boolean).join(' · ');
-    document.getElementById('reviewContent').innerHTML = sections.map(([section, url, expected]) => {
+    document.getElementById('reviewContent').innerHTML = sections.map(([section]) => {
         const sectionPhotos = photos.filter(([, photo]) => photo.section === section);
         // Keep each elevation overview next to its associated close-ups in print/PDF.
         if (section === 'Elevations') {
@@ -19,12 +19,7 @@ function renderInspectionReview() {
         }
         const sectionNotes = notes.filter(note => note.section === section);
         const sectionAbsences = absences.filter(item => item.section === section);
-        const missing = expected.filter(label => label !== 'Brittle test' &&
-            !sectionPhotos.some(([, photo]) => photo.label === label ||
-                (section === 'Elevations' && [`${label.toLowerCase()} overview`, `${label.toLowerCase()} · overview`].includes(photo.guidedLabel?.toLowerCase()))) &&
-            !sectionAbsences.some(item => item.label.toLowerCase() === label.toLowerCase()));
-        return `<section class="review-section"><div class="review-heading"><h2>${escape(section)}</h2><a class="review-edit" href="${url}">Open section ↗</a></div><p class="muted">Documentation: ${escape(InspectionField.sectionProgress(record, section))}</p>
-            ${missing.length ? `<p class="review-missing">No photo recorded: ${missing.map(escape).join(', ')}.</p>` : ''}
+        return `<section class="review-section"><div class="review-heading"><h2>${escape(section)}</h2><a class="review-edit" href="${escape(InspectionField.guidedUrl({ section }))}">Open stage ↗</a></div><p class="muted">Documentation: ${escape(InspectionField.sectionProgress(record, section))}</p>
             <div class="review-grid">${sectionPhotos.map(([id, photo]) => `<article class="review-photo">${photo.thumbnail ? `<button type="button" class="review-image" data-open-photo="${escape(id)}"><img src="${escape(photo.thumbnail)}" data-photo="${escape(id)}" alt="${escape(photoLabel(photo))}"></button>` : '<p>Photo preview unavailable</p>'}<h3>${escape(photoLabel(photo))}</h3><p>Recorded ${new Date(photo.capturedAt).toLocaleString()}</p><p>${photo.storageStatus === 'failed' ? 'Original save failed' : photo.originalKey ? 'Original stored on this device' : 'Legacy thumbnail only'}</p>${deleteControl('photos',id,photoLabel(photo))}</article>`).join('')}${sectionAbsences.map(item => `<article class="review-absence"><h3>${escape(item.label)}</h3><p>${escape(item.note)}</p></article>`).join('')}</div>
             ${sectionNotes.map(note => `<article class="review-note"><span class="eyebrow">INSPECTOR OBSERVATION${note.dictated ? ' · DICTATED TEXT INCLUDED' : ''}</span><p>${escape(narrative(note))}</p>${note.photoId ? `<small>Linked photo: ${escape(photoLabel(record.photos[note.photoId] || {}) || 'No longer in record')}</small>` : ''}<p class="muted">Updated ${new Date(note.updatedAt).toLocaleString()}</p>${deleteControl('observations',note.id,note.location || note.component || 'Inspection note')}</article>`).join('')}
             ${sectionNotes.filter(note => note.equipmentResearch).map(note => {
@@ -139,8 +134,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const edit=event.target.closest('[data-edit-review-note]'), add=event.target.closest('[data-add-review-photo-note]');
         if(edit || add) {
             const record=InspectionStore.get();
-            if(edit) {const note=record.observations[edit.dataset.editReviewNote];if(note)InspectionField.editNote(note);}
-            else {const id=add.dataset.addReviewPhotoNote,photo=record.photos[id];if(photo)InspectionField.editNote({section:photo.section,photoId:id,elevationKey:photo.elevationKey,location:photo.elevationKey?`${photo.elevationKey} elevation`:''});}
+            if (edit) {
+                const id = edit.dataset.editReviewNote;
+                const note = record.observations[id];
+                if (note) location.href = InspectionField.guidedUrl(note, { note: id });
+            } else {
+                const id = add.dataset.addReviewPhotoNote;
+                const photo = record.photos[id];
+                if (photo) location.href = InspectionField.guidedUrl(photo, { photo: id });
+            }
             return;
         }
         const remove=event.target.closest('[data-delete-id]'), restore=event.target.closest('[data-restore-item]');

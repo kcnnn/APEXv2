@@ -15,7 +15,7 @@ const { chromium } = require('playwright');
                 start() {}
                 stop() {
                     this.onresult({ resultIndex: 0, results: [
-                        Object.assign([{ transcript: 'Downspout is painted, measures 3 inches, and has no visible damage.' }], { isFinal: true })
+                        Object.assign([{ transcript: 'Downspout is painted aluminum, measures 3 inches, and has no visible damage.' }], { isFinal: true })
                     ] });
                     this.onend();
                 }
@@ -72,7 +72,7 @@ const { chromium } = require('playwright');
                 assert.match(first.image_url, /^data:image\/jpeg;base64,/);
                 const measurement = ++photoRequests === 3;
                 result = { summary: measurement ? 'White rectangular downspout with a readable ruler.' : photoRequests === 2 ? 'Window close-up.' : photoRequests === 5 ? 'Black round downspout.' : 'White rectangular downspout.',
-                    downspoutVisible: photoRequests >= 3 && photoRequests < 6, downspoutMeasurementVisible: measurement, gutterVisible: photoRequests === 1,
+                    downspoutVisible: photoRequests >= 3 && photoRequests < 6, downspoutMeasurementVisible: measurement, downspoutSizeInches: measurement ? 3 : null, gutterVisible: photoRequests === 1,
                     visibleDamage: [5, 6].includes(photoRequests)
                         ? [{ description: 'siding puncture left of the window', needsCloseUp: photoRequests === 5 }] : [] };
             } else {
@@ -84,7 +84,7 @@ const { chromium } = require('playwright');
                     assert.match(downspoutReferences[0].summary, /White rectangular downspout/);
                 }
                 const hasMeasurement = photos.some(photo => photo.downspoutMeasurementVisible);
-                result = { labels: photos.map(({ photo }) => ({ photo, subject: ['', 'Window', 'Downspout'][photo - 1], view: ['Overview', 'Close-up', 'Detail'][photo - 1] })),
+                result = { labels: photos.map(({ photo }) => ({ photo, subject: ['', 'Window', 'Downspout'][photo - 1] ?? 'Door', view: ['Overview', 'Close-up', 'Detail'][photo - 1] ?? 'Detail' })),
                     downspoutPhotoChecks: hasMeasurement || notes.includes('Fallback')
                         ? [] : ['Photograph the downspout with a readable tape measure.'],
                     downspoutMissingNoteFields: !notes.includes('painted') ? (hasMeasurement ? ['size', 'paint'] : ['paint']) : [],
@@ -120,7 +120,7 @@ const { chromium } = require('playwright');
         await page.getByText('Enter an OpenAI API key beginning with sk-.', { exact: true }).waitFor();
         await page.locator('#apiKey').fill('sk-proj-synthetic-test-key');
         await page.locator('#saveApiKeyButton').click();
-        await page.waitForURL(`${baseURL}/inspection-workspace.html`);
+        await page.waitForURL(url => url.pathname.endsWith('/inspection-workspace.html'));
         const locator = id => page.locator(`#guided${id}`);
         const title = () => locator('Title').innerText();
         const waitFor = message => locator('Status').getByText(message, { exact: false }).waitFor();
@@ -156,11 +156,12 @@ const { chromium } = require('playwright');
         assert.match(await locator('Photos').innerText(), /Front elevation · Window · Close-up/);
         assert.deepEqual(await locator('Checks').locator('li').allTextContents(), [
             'Photograph the downspout with a readable tape measure.',
-            'Record whether the downspout is painted.'
+            'Record whether the downspout is painted.',
+            'Record the downspout material (aluminum, plastic, or other).'
         ]);
         await locator('Notes').fill('Front elevation. Fallback test.');
         await locator('Checks').getByText('Photograph the downspout with a readable tape measure.', { exact: true }).waitFor();
-        assert.equal(await locator('Checks').locator('li').count(), 2);
+        assert.equal(await locator('Checks').locator('li').count(), 3);
         await page.setViewportSize({ width: 320, height: 700 });
         const thumbnail = locator('Photos').getByRole('button', { name: 'Enlarge Front elevation · Overview' });
         const thumbnailWidth = await thumbnail.locator('img').evaluate(image => image.naturalWidth);
@@ -195,7 +196,7 @@ const { chromium } = require('playwright');
         assert.equal(await title(), 'Front elevation');
         await locator('Checks').getByText('Record whether the downspout is painted.', { exact: true }).waitFor();
         assert.equal(await locator('Status').textContent(), '');
-        assert.equal(await locator('Checks').locator('li').count(), 2);
+        assert.equal(await locator('Checks').locator('li').count(), 3);
 
         await locator('Checks').getByRole('button', { name: 'Photograph the downspout with a readable tape measure.' }).click();
         await locator('CameraPanel').waitFor({ state: 'visible' });
@@ -204,7 +205,11 @@ const { chromium } = require('playwright');
         await locator('Photos').getByText('Front elevation · Downspout · Measurement', { exact: true }).waitFor();
         await locator('Done').click();
         await locator('Checks').getByText('Record whether the downspout is painted.').waitFor();
-        assert.deepEqual(await locator('Checks').locator('li').allTextContents(), ['Record whether the downspout is painted.']);
+        assert.deepEqual(await locator('Checks').locator('li').allTextContents(), [
+            'Record whether the downspout is painted.',
+            'Record the downspout material (aluminum, plastic, or other).'
+        ]);
+        assert.match(await locator('Photos').innerText(), /Front elevation · 3-inch downspout · Measurement/);
         await locator('Mic').click();
         rejectStageRequest = true;
         await locator('Mic').click();
@@ -260,7 +265,7 @@ const { chromium } = require('playwright');
         await page.locator('#reviewSummaryBody').getByText('The drip edge is painted. The roof has felt underlayment and a single layer of shingles.').waitFor();
         assert.match(await page.locator('#reviewSummaryBody').innerText(), /3 inches/);
         assert.match(await page.locator('#reviewContent').innerText(), /3 inches/);
-        assert.match(await page.locator('#reviewContent').innerText(), /Front elevation · Downspout · Measurement/);
+        assert.match(await page.locator('#reviewContent').innerText(), /Front elevation · 3-inch downspout · Measurement/);
         assert.equal(await page.getByText('Backup / restore inspection', { exact: true }).count(), 0);
         await page.getByRole('button', { name: 'Text summary / claim notes' }).click();
         assert.equal(await page.locator('#claimNotesResearch').count(), 0);
@@ -271,13 +276,13 @@ const { chromium } = require('playwright');
         const archive = await zip.path();
         execFileSync('unzip', ['-t', archive]);
         const zipNames = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' });
-        assert.match(zipNames, /Front elevation - Downspout - Measurement\.jpg/);
+        assert.match(zipNames, /Front elevation - 3-inch downspout - Measurement\.jpg/);
         const reportReady = page.waitForEvent('download');
         await page.getByRole('button', { name: 'Download report' }).click();
         const report = await reportReady;
         assert.equal(report.suggestedFilename(), 'APEX-inspection-report.html');
         const reportHtml = readFileSync(await report.path(), 'utf8');
-        assert.match(reportHtml, /Front elevation · Downspout · Measurement/);
+        assert.match(reportHtml, /Front elevation · 3-inch downspout · Measurement/);
         assert.match(reportHtml, /data:image/);
         assert.match(reportHtml, /The drip edge is painted\. The roof has felt underlayment and a single layer of shingles\./);
         assert.doesNotMatch(reportHtml, /<script\b/);
@@ -322,6 +327,31 @@ const { chromium } = require('playwright');
         await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
         await waitFor('No follow-ups flagged');
         assert.equal(await doorReminder.count(), 0);
+        await page.goto(`${baseURL}/inspection-workspace.html?stage=front`);
+        await locator('Notes').fill('Mechanical damage to the bottom right corner of the metal door.');
+        const damageAction = locator('Checks').getByRole('button', { name: 'Take a close-up of the mechanical damage at the bottom right corner of the door.' });
+        await damageAction.click();
+        await locator('CameraPanel').waitFor({ state: 'visible' });
+        await locator('Shutter').click();
+        const damageLabel = 'Front elevation · Door · Mechanical damage';
+        await locator('Photos').getByRole('button', { name: 'Enlarge ' + damageLabel }).waitFor();
+        await locator('Done').click();
+        await page.goto(`${baseURL}/inspection-review.html`);
+        assert.equal(await page.locator('.field-toolbar').count(), 0);
+        await page.getByRole('heading', { level: 3, name: damageLabel, exact: true }).waitFor();
+        await page.locator('#reviewContent').getByRole('button', { name: 'Edit note', exact: true }).first().click();
+        await page.waitForURL(url => url.pathname.endsWith('/inspection-workspace.html') && url.searchParams.has('note'));
+        await locator('NoteContext').getByText('Editing a saved observation.').waitFor();
+        for (const [legacy, stage] of Object.entries({
+            'elevation-photos.html?item=2': 'rear', 'roof-edge.html': 'edge', 'ridge-inspection.html': 'shingles',
+            'brittle-test.html': 'shingles', 'roof-overview.html': 'roof', 'roof-accessories.html': 'accessories',
+            'hail-test-square.html': 'hail', 'miscellaneous.html': 'misc', 'insured-interview.html': 'interview'
+        })) {
+            await page.goto(`${baseURL}/${legacy}`);
+            await page.waitForURL(url => url.pathname.endsWith('/inspection-workspace.html') && url.searchParams.get('stage') === stage);
+            await locator('Camera').waitFor();
+            assert.equal(await page.locator('.field-toolbar').count(), 0);
+        }
         assert.deepEqual(errors, []);
         console.log('Guided inspection capture, advisory checks, retry, resumption and reporting passed.');
     } finally {
