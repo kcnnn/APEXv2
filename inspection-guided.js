@@ -92,7 +92,7 @@ function evidence(stage = current()) {
             }
         }
     }
-    const signature = JSON.stringify([7, record.id, stage.key, photos.map(([id, photo]) => [
+    const signature = JSON.stringify([8, record.id, stage.key, photos.map(([id, photo]) => [
         id, photo.revision || photo.capturedAt, photo.storageStatus
     ]), transcript, downspoutReferences, earlierMeasurementPhotos.map(([id, photo]) => [id, photo.revision || photo.capturedAt]),
         priorGutters, earlierGutterPhotos.map(({ id, photo }) => [id, photo.revision || photo.capturedAt])]);
@@ -338,14 +338,35 @@ async function inspectPhoto(id, photo, signal) {
     return result;
 }
 
+async function elevationEdgeImages(image) {
+    if (!window.createImageBitmap) return [];
+    const bitmap = await createImageBitmap(await (await fetch(image)).blob());
+    try {
+        const width = Math.ceil(bitmap.width * .42);
+        const scale = Math.min(1, 1600 / bitmap.height);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext('2d');
+        return [0, bitmap.width - width].map(left => {
+            context.drawImage(bitmap, left, 0, width, bitmap.height, 0, 0, canvas.width, canvas.height);
+            return { type: 'image', source: { type: 'base64', media_type: 'image/jpeg',
+                data: canvas.toDataURL('image/jpeg', .9).split(',')[1] } };
+        });
+    } finally {
+        bitmap.close();
+    }
+}
+
 async function scanForDownspout(id, photo, signal) {
     const key = `${id}:${photo.revision || photo.capturedAt}`;
     if (downspoutScans.has(key)) return downspoutScans.get(key);
     const image = await store.getPhoto(id) || photo.thumbnail;
     const { mediaType, base64Data } = parseDataUrl(await window.resizeImageForAPI(image, 2400, 2400));
+    const edges = await elevationEdgeImages(image).catch(() => []);
     const result = await askOpenAI(
-        'Look specifically for a downspout in this elevation photo. Trace both outside corners and wall edges from the eaves or gutter toward the ground. Look for narrow vertical drain pipes, elbows or offsets, including pipes painted the same color as the siding or partly obscured. A visible segment is enough when its shape or connection identifies it as a downspout. Distinguish it from corner trim, shadows, and conduit. Return only JSON with downspoutVisible (boolean) and summary (a short description of the visual evidence and any clearly visible color or type). Use false if the photo does not show identifiable evidence.',
-        [{ type: 'image', source: { type: 'base64', media_type: mediaType, data: base64Data } }], signal);
+        'Look specifically for a downspout in this elevation photo. The first image is the full view; any additional images are enlarged left and right edges of that same photo. Trace both outside corners and wall edges from the eaves or gutter toward the ground. Look for narrow vertical drain pipes, elbows or offsets, including pipes painted the same color as the siding or partly obscured. A visible segment is enough when its shape or connection identifies it as a downspout. Distinguish it from corner trim, shadows, and conduit. Return only JSON with downspoutVisible (boolean) and summary (a short description of the visual evidence and any clearly visible color or type). Use false if the photo does not show identifiable evidence.',
+        [{ type: 'image', source: { type: 'base64', media_type: mediaType, data: base64Data } }, ...edges], signal);
     if (typeof result?.downspoutVisible !== 'boolean' || typeof result.summary !== 'string' ||
         (result.downspoutVisible && !result.summary.trim())) {
         throw new Error('The focused downspout check was incomplete. Retry the stage check.');
@@ -385,15 +406,26 @@ async function hasMatchingDamageDetail(photos, sourceIndex, description, transcr
             content.push({ type: 'text', text: `Candidate photo ${index + 1}:` }, await damagePhotoEvidence(candidate));
         }
         const result = await askOpenAI(
-            'Verify whether an existing candidate photo already documents the flagged damage described in the inspector’s notes or shown in the reference photo, when provided. Compare the images directly. Use component position, nearby landmarks, and inspector notes to match the same spot across wide and tight views. For example, a close view of a door dent at the lower-right corner can satisfy a wider door photo even if the detail was labeled only Door. A different dent on the same door or a crop where the mark cannot be seen does not count. Notes are context, not photographic evidence. Return only JSON with matchingPhoto set to the 1-based candidate number if it clearly documents the same damage, or null otherwise.',
+            'Verify whether an existing candidate photo already documents the flagged damage described in the inspector’s notes or shown in the reference photo, when provided. Compare the images directly. Use component position, nearby landmarks, and inspector notes to match the same spot across wide and tight views. For example, a close view of a door dent at the lower-right corner can satisfy a wider door photo even if the detail was labeled only Door. A whole-door image or a close-up label alone is not enough: the specific dent or mark at the reported location must be visibly discernible. A different dent on the same door or a crop where the mark cannot be seen does not count. Notes are context, not photographic evidence. Return only JSON with matchingPhoto set to the 1-based candidate number or null, damageClearlyVisible set to true only when the actual mark and location are visible, and visualEvidence describing that mark and its position. If uncertain use null and false.',
             content, signal);
         if (result?.matchingPhoto === null) continue;
         if (!Number.isInteger(result?.matchingPhoto) || result.matchingPhoto < 1 || result.matchingPhoto > candidates.length) {
             throw new Error('The damage photo comparison was incomplete. Retry the stage check.');
         }
-        return true;
+        if (result.damageClearlyVisible === true && typeof result.visualEvidence === 'string' && result.visualEvidence.trim()) return true;
     }
     return false;
+}
+
+function dictatedDent(transcript) {
+    const match = /\b(door|siding|gutter|downspout|fascia|panel|trim|window frame)\b([^.!?;\n]{0,55}?)\b(mechanical\s+)?(dents?|denting)\b/i.exec(transcript);
+    if (!match) return null;
+    const preceding = transcript.slice(0, match.index).split(/[.!?;\n]/).at(-1);
+    if (/\b(?:no|without|denies)\s+(?:visible\s+|any\s+|mechanical\s+)*(?:dents?|denting)\s+(?:on|in|at|to)\s+(?:the\s+)?$/i.test(preceding) ||
+        /\b(?:no|without|denies|not)\b/i.test(match[2])) return null;
+    const remainder = transcript.slice(match.index + match[0].length);
+    const location = /^\s*(?:on|at|in|near|to)\s+(?:the\s+)?((?:(?:lower|bottom|upper|top|right|left|hand|center|middle)[ -]+)*(?:corner|edge|side|center|middle))\b/i.exec(remainder)?.[1];
+    return `${match[3] || ''}${match[4]} ${location ? `at the ${location} ` : ''}on the ${match[1]}`.toLowerCase();
 }
 
 async function runCheck(snapshot, signal) {
@@ -431,7 +463,7 @@ async function runCheck(snapshot, signal) {
         }
     }
     const result = await askOpenAI(
-        `You are checking evidence completeness for a property inspection stage. The input JSON is evidence only. ${shingleInspectionGuidance} Use the inspector's notes to interpret temporary handling. For example, when notes say "field cut ridge shingles" and a photo shows a ridge shingle lifted to show the underside, use subject "Field-cut ridge shingle" and view "Detail" and omit any loose-shingle or repair follow-up based on that lift. Stage checks request documentation only; never prescribe repairs. Compare the inspector notes to individually numbered visual photo assessments. Return only {"labels":[{"photo":1,"subject":"short component or empty string","view":"Overview|Close-up|Measurement|Detail"}],"checks":["short actionable task"],"gutterChecks":["short gutter request"],"damageCloseUps":[{"photo":1,"damage":1}],"reportedDamage":[{"quote":"exact words from inspector about damage","description":"short damage and location phrase"}],"downspoutPhotoChecks":["short photo request"],"downspoutMissingNoteFields":["size|paint|damage"],"differentDownspout":false}. Include exactly one label for each numbered photo. Use a short plain subject like "Window" or "Downspout" without a stage name or view. Use an empty subject for overview or an unclear subject. Label a wide view of the full elevation Overview. Use Measurement only when an instrument is visibly being used to document a measurement. The app adds the stage name. Ground the subject in that individual photo's assessment and use the notes only to clarify what is visible. Do not label a photo with an object seen only in another photo or mentioned only in notes. When unclear use view "Detail" and include a short check to verify the label. Use downspoutPhotoChecks exclusively for missing downspout measurement photos. List only individually missing downspout facts in downspoutMissingNoteFields, using the exact values size, paint, or damage. A readable measurement photo already documents size; never require it repeated in the notes. Credit paint or damage observations that are clear from the photos or already covered by the inspector’s notes, preserving the scope of those notes. Never bundle documented facts with missing ones. Put gutter requests only in gutterChecks, and unrelated follow-ups only in checks. A stage checklist is guidance, not evidence that any component exists. A downspout follow-up requires downspoutVisible in a current-stage photo. A gutter follow-up requires gutterVisible in a current-stage photo or a confirmed earlier gutter sighting in priorGutters for the Roof edge stage. Prior gutters are not evidence of downspouts. Prior measurements are not current sightings. Keep any older gutter source out of the photo label and the check text; the app adds it to the follow-up. Never repeat the same task. Set differentDownspout true only when a downspout in this stage is clearly a different color or type from all documented measurements in earlier evidence or this stage. A different location, shadows, unknown finish, or an uncertain type do not establish a difference. If appearances cannot be compared confidently, use false. Briefly name the clear difference in any follow-up for a different downspout. Use the stage checklist and flag only applicable gaps. A usable overview and a note such as "no damage" can satisfy an elevation. The adjuster chooses how to frame any additional photo. For damage explicitly reported in the inspector notes, always list it in reportedDamage, even if an overview does not show it or you think a close-up already exists. Include a verbatim quote that identifies the damage and a short description with the location if given, such as "dent at the lower-right corner of the door". A general no-damage note does not cancel a specific dent in the same note. Exclude negated damage and deduplicate repeats. The app separately verifies whether any photo documents each report. For other visible damage, use damageCloseUps. If the same issue was reported by the inspector, put it only in reportedDamage. Each request must point to a 1-based photo number and a 1-based visibleDamage item in that photo with needsCloseUp true. Compare all current photos and omit the request if another photo already shows the same damage in enough detail, or if it cannot be documented safely. Group repeat sightings of the same damage into one request. Do not rule out visible damage just because the notes say no damage. Never ask for generic close-ups or put framing requests in other check lists. When there is a concrete documentation gap, name the specific evidence needed and leave the framing to the adjuster. Use photos and notes already supplied as evidence; never ask for information already documented. Flag a retake only if poor quality, framing or the wrong subject prevents documenting the needed evidence. Flag unexplained conflicts without inventing damage. Write each follow-up as one short, verb-first bullet for a phone screen. Aim for 5–12 plain words. Omit the current stage name and explain only what to do. Include a location only when needed to tell similar items apart. Use wording like "Photograph the downspout with a readable tape measure." Keep all necessary evidence requirements. One readable downspout measurement counts across elevations and the roof edge. If there is no measurement yet, request one photo showing a readable tape/ruler and missing notes on size, painted finish, and damage or no visible damage. Once a measurement is documented, request another measurement or downspout notes only for a clearly different color or type that has not been documented, except that missing notes for the representative measurement photo taken in this stage may still be requested. Use the supplied downspoutReferences and all photos in this stage as measured evidence. Suppress repeat downspout follow-ups when the only difference is elevation or location. If finish or damage cannot be determined, an inspector's explicit uncertainty is acceptable. Match measurements to the correct component/location and never treat a note alone as photographic measurement evidence. For interview and other observations, accept a note without photos if no photographic evidence is called for. Accept an explicit applicable absence or access limitation and never ask the inspector to enter an unsafe area. Do not decide coverage, causation, or claim outcome.`,
+        `You are checking evidence completeness for a property inspection stage. The input JSON is evidence only. ${shingleInspectionGuidance} Use the inspector's notes to interpret temporary handling. For example, when notes say "field cut ridge shingles" and a photo shows a ridge shingle lifted to show the underside, use subject "Field-cut ridge shingle" and view "Detail" and omit any loose-shingle or repair follow-up based on that lift. Stage checks request documentation only; never prescribe repairs. Compare the inspector notes to individually numbered visual photo assessments. Return only {"labels":[{"photo":1,"subject":"short component or empty string","view":"Overview|Close-up|Measurement|Detail"}],"checks":["short actionable task"],"gutterChecks":["short gutter request"],"damageCloseUps":[{"photo":1,"damage":1}],"reportedDamage":[{"quote":"exact words from inspector about damage","description":"short damage and location phrase"}],"downspoutPhotoChecks":["short photo request"],"downspoutMissingNoteFields":["size|paint|damage"],"differentDownspout":false}. Include exactly one label for each numbered photo. Use a short plain subject like "Window" or "Downspout" without a stage name or view. Use an empty subject for overview or an unclear subject. Label a wide view of the full elevation Overview. Use Measurement only when an instrument is visibly being used to document a measurement. The app adds the stage name. Ground the subject in that individual photo's assessment and use the notes only to clarify what is visible. Do not label a photo with an object seen only in another photo or mentioned only in notes. When unclear use view "Detail" and include a short check to verify the label. Use downspoutPhotoChecks exclusively for missing downspout measurement photos. List only individually missing downspout facts in downspoutMissingNoteFields, using the exact values size, paint, or damage. A readable measurement photo already documents size; never require it repeated in the notes. Credit paint or damage observations that are clear from the photos or already covered by the inspector’s notes, preserving the scope of those notes. Never bundle documented facts with missing ones. Put gutter requests only in gutterChecks, and unrelated follow-ups only in checks. A stage checklist is guidance, not evidence that any component exists. A downspout follow-up requires downspoutVisible in a current-stage photo. A gutter follow-up requires gutterVisible in a current-stage photo or a confirmed earlier gutter sighting in priorGutters for the Roof edge stage. Prior gutters are not evidence of downspouts. Prior measurements are not current sightings. Keep any older gutter source out of the photo label and the check text; the app adds it to the follow-up. Never repeat the same task. Set differentDownspout true only when a downspout in this stage is clearly a different color or type from all documented measurements in earlier evidence or this stage. A different location, shadows, unknown finish, or an uncertain type do not establish a difference. If appearances cannot be compared confidently, use false. Briefly name the clear difference in any follow-up for a different downspout. Use the stage checklist and flag only applicable gaps. A usable overview and a note such as "no damage" can satisfy an elevation. The adjuster chooses how to frame any additional photo. For damage explicitly reported in the inspector notes, always list it in reportedDamage, even if an overview does not show it or you think a close-up already exists. Include a verbatim quote that identifies the damage and a short description with the location if given, such as "dent at the lower-right corner of the door". A general no-damage note does not cancel a specific dent in the same note. Exclude negated damage and deduplicate repeats. The app separately verifies whether any photo documents each report. For other visible damage, use damageCloseUps. If the same issue was reported by the inspector, put it only in reportedDamage. Each request must point to a 1-based photo number and a 1-based visibleDamage item in that photo with needsCloseUp true. Compare all current photos and omit the request if another photo already shows the same damage in enough detail, or if it cannot be documented safely. Group repeat sightings of the same damage into one request. Do not rule out visible damage just because the notes say no damage. Never ask for generic close-ups or put framing requests in other check lists. When there is a concrete documentation gap, name the specific evidence needed and leave the framing to the adjuster. Use photos and notes already supplied as evidence; never ask for information already documented. Flag a retake only if poor quality, framing or the wrong subject prevents documenting the needed evidence. Flag unexplained conflicts without inventing damage. Write each follow-up as one short, verb-first bullet for a phone screen. Aim for 5–12 plain words. Omit the current stage name and explain only what to do. Include a location only when needed to tell similar items apart. Use wording like "Photograph the downspout with a readable tape measure." Keep all necessary evidence requirements. Require a readable tape-measure photo for a downspout visible on the current elevation. A measurement from another elevation can inform roof-edge review, but cannot clear this elevation’s photo reminder. If there is no measurement yet, request one photo showing a readable tape/ruler and missing notes on size, painted finish, and damage or no visible damage. On the roof edge, once a measurement is documented, request another only for a clearly different color or type. On elevations, check for the current elevation’s photo. Across stages, avoid repeated notes about the same type except for missing facts about a measurement taken in this stage. Use the supplied downspoutReferences and all photos in this stage as measured evidence. Suppress repeat downspout note requests when only the location differs. If finish or damage cannot be determined, an inspector's explicit uncertainty is acceptable. Match measurements to the correct component/location and never treat a note alone as photographic measurement evidence. For interview and other observations, accept a note without photos if no photographic evidence is called for. Accept an explicit applicable absence or access limitation and never ask the inspector to enter an unsafe area. Do not decide coverage, causation, or claim outcome.`,
         [{ type: 'text', text: JSON.stringify({
             stage: snapshot.stage.title, checklist: stageEvidence[snapshot.stage.key] || 'An elevation overview can be sufficient. Use the notes to identify any specific gaps.',
             notes: snapshot.transcript, photos: assessments, downspoutReferences, priorGutters: [...priorGutters]
@@ -449,9 +481,12 @@ async function runCheck(snapshot, signal) {
     const hasMeasurement = downspoutMeasurements.length > 0;
     const hasOtherMeasurement = downspoutReferences.length > 0;
     const hasVisibleDownspout = assessments.some(photo => photo.downspoutVisible);
-    const needsMeasurement = hasVisibleDownspout && (result.differentDownspout || (!hasMeasurement && !hasOtherMeasurement));
+    const missingElevationMeasurement = Boolean(snapshot.stage.elevationKey) && !hasMeasurement;
+    const needsMeasurement = hasVisibleDownspout &&
+        (missingElevationMeasurement || result.differentDownspout || (!hasMeasurement && !hasOtherMeasurement));
     const photoChecks = needsMeasurement ? result.downspoutPhotoChecks.filter(check => !prescribesCloseUp(check)) : [];
-    const checks = result.checks.filter(check => !gutterTerm.test(check) && !downspoutTerm.test(check));
+    const checks = result.checks.filter(check => !gutterTerm.test(check) && !downspoutTerm.test(check) &&
+        !/^no (?:actionable )?(?:follow[ -]?ups?|issues|gaps)\b/i.test(check.trim()));
     if (gutterPhotos.length || priorGutters.size) {
         const source = gutterPhotos.length ? '' : ` (seen on ${[...priorGutters].join(', ')})`;
         checks.push(...result.gutterChecks.filter(check => !downspoutTerm.test(check))
@@ -469,7 +504,7 @@ async function runCheck(snapshot, signal) {
         }
     }
     if ((snapshot.stage.elevationKey || snapshot.stage.key === 'edge') && hasVisibleDownspout) {
-        if (!hasMeasurement && !hasOtherMeasurement && !photoChecks.length) {
+        if (needsMeasurement && !photoChecks.length) {
             photoChecks.push('Photograph the downspout with a readable tape measure.');
         }
     }
@@ -506,10 +541,18 @@ async function runCheck(snapshot, signal) {
         const alreadyDocumented = await hasMatchingDamageDetail(photos, request.photo - 1, description, snapshot.transcript, signal);
         if (!alreadyDocumented) damageChecks.push(`Take a close-up of the ${description}.`);
     }
+    const reportedDescriptions = [];
     for (const reported of result.reportedDamage) {
         const quote = typeof reported?.quote === 'string' ? reported.quote.trim() : '';
         const description = typeof reported?.description === 'string' ? reported.description.trim().replace(/[.!?]+$/, '') : '';
         if (!quote || !description || !snapshot.transcript.toLowerCase().includes(quote.toLowerCase())) continue;
+        reportedDescriptions.push(description);
+    }
+    const fallbackDent = dictatedDent(snapshot.transcript);
+    if (fallbackDent && !reportedDescriptions.some(description => /\bdent(?:s|ing)?\b/i.test(description))) {
+        reportedDescriptions.push(fallbackDent);
+    }
+    for (const description of reportedDescriptions) {
         const key = description.toLowerCase();
         if (checkedDamage.has(key)) continue;
         checkedDamage.add(key);

@@ -47,12 +47,14 @@ const { chromium } = require('playwright');
                 let matchingPhoto = 1;
                 if (description === 'dent at the lower-right corner of the door') {
                     matchingPhoto = images.length === 2 ? 2 : null;
+                } else if (description.includes('mechanical dents')) {
+                    matchingPhoto = 1;
                 } else {
                     assert.equal(images.length, 2);
                     assert.equal(description, 'siding puncture left of the window');
                 }
                 await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant',
-                    content: [{ type: 'output_text', text: JSON.stringify({ matchingPhoto }) }] }] } });
+                    content: [{ type: 'output_text', text: JSON.stringify({ matchingPhoto, damageClearlyVisible: matchingPhoto !== null && !description.includes("mechanical dents"), visualEvidence: "The mark is visible at the specified location." }) }] }] } });
                 return;
             }
             if (instructions.startsWith('Look specifically for a downspout')) {
@@ -91,6 +93,11 @@ const { chromium } = require('playwright');
                     reportedDamage: notes.includes('small dent at the lower-right corner of the door') ?
                         [{ quote: 'small dent at the lower-right corner of the door', description: 'dent at the lower-right corner of the door' }] : [],
                     damageCloseUps: differentDownspout ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
+                if (notes.includes('front metal door has mechanical dents')) {
+                    result.checks.push('No actionable follow-ups; overview and noted damage are documented.');
+                    result.downspoutPhotoChecks = [];
+                    result.reportedDamage = [];
+                }
                 if (sameDownspout) {
                     assert.match(instructions, /A usable overview and a note such as "no damage" can satisfy an elevation/);
                     result.checks.push('Photograph a close-up of a relevant feature.');
@@ -137,6 +144,10 @@ const { chromium } = require('playwright');
         await locator('Done').click();
         await waitFor('then dictate or type');
         assert.equal(photoRequests, 0);
+        await locator('Notes').fill('Front elevation no hail damage front metal door has mechanical dents on bottom right corner');
+        await locator('Checks').getByText('Take a close-up of the mechanical dents at the bottom right corner on the door.', { exact: true }).waitFor();
+        await locator('Checks').getByText('Photograph the downspout with a readable tape measure.', { exact: true }).waitFor();
+        assert.doesNotMatch(await locator('Checks').innerText(), /No actionable follow-ups/);
         await locator('Notes').fill('Front elevation. No damage noted to the windows.');
         await locator('Checks').getByText('Record whether the downspout is painted.', { exact: true }).waitFor();
         assert.equal(await locator('Status').textContent(), '');
@@ -206,7 +217,8 @@ const { chromium } = require('playwright');
         await locator('UploadInput').setInputFiles(file('same-type.png'));
         await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
         await locator('Notes').fill('White rectangular downspout on the right. No damage.');
-        await waitFor('No follow-ups flagged');
+        await locator('Checks').getByText('Photograph the downspout with a readable tape measure.', { exact: true }).waitFor();
+        assert.equal(await locator('Checks').locator('li').count(), 1);
         await locator('Next').click();
         assert.equal(await title(), 'Rear elevation');
         await locator('UploadInput').setInputFiles(file('different-type.png'));
@@ -217,7 +229,7 @@ const { chromium } = require('playwright');
         await locator('UploadInput').setInputFiles(file('siding-puncture-closeup.png'));
         await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
         await locator('Checks').getByText('Photograph the black round downspout with a tape.', { exact: true }).waitFor();
-        assert.equal(damageComparisons, 1);
+        assert.equal(damageComparisons, 2);
         assert.equal(await locator('Checks').getByText(puncturePrompt, { exact: true }).count(), 0);
         await locator('Back').click();
         await locator('Back').click();
