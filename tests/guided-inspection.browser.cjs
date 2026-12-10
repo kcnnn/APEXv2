@@ -24,6 +24,7 @@ const { chromium } = require('playwright');
 
         let photoRequests = 0;
         let focusedScans = 0;
+        let damageComparisons = 0;
         let rejectStageRequest = false;
         await page.route('https://api.openai.com/v1/responses', async route => {
             const { input, instructions, model, store } = route.request().postDataJSON();
@@ -37,6 +38,14 @@ const { chromium } = require('playwright');
                 }));
                 await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant',
                     content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] } });
+                return;
+            }
+            if (instructions.startsWith('Verify whether an existing candidate photo')) {
+                damageComparisons++;
+                assert.equal(input[0].content.filter(block => block.type === 'input_image').length, 2);
+                assert.match(input[0].content[0].text, /siding puncture left of the window/);
+                await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant',
+                    content: [{ type: 'output_text', text: JSON.stringify({ matchingPhoto: 1 }) }] }] } });
                 return;
             }
             if (instructions.startsWith('Look specifically for a downspout')) {
@@ -72,7 +81,7 @@ const { chromium } = require('playwright');
                     downspoutMissingNoteFields: !notes.includes('painted') ? (hasMeasurement ? ['size', 'paint'] : ['paint']) : [],
                     checks: stage === 'Roof edge' ? ['Photograph the full roof edge.', 'Inspect the downspout.'] : [],
                     gutterChecks: stage === 'Roof edge' ? ['Take a gutter measurement photo.'] : [], differentDownspout,
-                    damageCloseUps: differentDownspout && photos.length === 1 ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
+                    damageCloseUps: differentDownspout ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
                 if (sameDownspout) {
                     assert.match(instructions, /A usable overview and a note such as "no damage" can satisfy an elevation/);
                     result.checks.push('Photograph a close-up of a relevant feature.');
@@ -199,6 +208,7 @@ const { chromium } = require('playwright');
         await locator('UploadInput').setInputFiles(file('siding-puncture-closeup.png'));
         await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
         await locator('Checks').getByText('Photograph the black round downspout with a tape.', { exact: true }).waitFor();
+        assert.equal(damageComparisons, 1);
         assert.equal(await locator('Checks').getByText(puncturePrompt, { exact: true }).count(), 0);
         await locator('Back').click();
         await locator('Back').click();

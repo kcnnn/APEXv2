@@ -92,7 +92,7 @@ function evidence(stage = current()) {
             }
         }
     }
-    const signature = JSON.stringify([5, record.id, stage.key, photos.map(([id, photo]) => [
+    const signature = JSON.stringify([6, record.id, stage.key, photos.map(([id, photo]) => [
         id, photo.revision || photo.capturedAt, photo.storageStatus
     ]), transcript, downspoutReferences, earlierMeasurementPhotos.map(([id, photo]) => [id, photo.revision || photo.capturedAt]),
         priorGutters, earlierGutterPhotos.map(({ id, photo }) => [id, photo.revision || photo.capturedAt])]);
@@ -365,6 +365,37 @@ const stageEvidence = {
 };
 const labelViews = new Set(['Overview', 'Close-up', 'Measurement', 'Detail']);
 
+async function damagePhotoEvidence([id, photo]) {
+    const image = await store.getPhoto(id) || photo.thumbnail;
+    const { mediaType, base64Data } = parseDataUrl(await window.resizeImageForAPI(image, 1600, 1600));
+    return { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64Data } };
+}
+
+async function hasMatchingDamageDetail(photos, sourceIndex, description, transcript, signal) {
+    const alternatives = photos.filter((_, index) => index !== sourceIndex);
+    if (!alternatives.length) return false;
+    const source = await damagePhotoEvidence(photos[sourceIndex]);
+    for (let start = 0; start < alternatives.length; start += 5) {
+        const candidates = alternatives.slice(start, start + 5);
+        const content = [
+            { type: 'text', text: JSON.stringify({ flaggedDamage: description, inspectorNotes: transcript }) },
+            { type: 'text', text: 'First image: source of the flagged damage.' }, source
+        ];
+        for (const [index, candidate] of candidates.entries()) {
+            content.push({ type: 'text', text: `Candidate photo ${index + 1}:` }, await damagePhotoEvidence(candidate));
+        }
+        const result = await askOpenAI(
+            'Verify whether an existing candidate photo already documents the flagged damage from the first image. Compare the images directly. Use component position, nearby landmarks, and inspector notes to match the same spot across wide and tight views. For example, a close view of a door dent at the lower-right corner can satisfy a wider door photo even if the detail was labeled only Door. A different dent on the same door or a crop where the mark cannot be seen does not count. Notes are context, not photographic evidence. Return only JSON with matchingPhoto set to the 1-based candidate number if it clearly documents the same damage, or null otherwise.',
+            content, signal);
+        if (result?.matchingPhoto === null) continue;
+        if (!Number.isInteger(result?.matchingPhoto) || result.matchingPhoto < 1 || result.matchingPhoto > candidates.length) {
+            throw new Error('The damage photo comparison was incomplete. Retry the stage check.');
+        }
+        return true;
+    }
+    return false;
+}
+
 async function runCheck(snapshot, signal) {
     const photos = snapshot.photos.filter(([, photo]) => usable(photo));
     const assessments = [];
@@ -462,13 +493,19 @@ async function runCheck(snapshot, signal) {
         const includesView = !subject && title.toLowerCase().endsWith(` ${view.toLowerCase()}`);
         return { id, revision: photo.revision, label: [title, subject, includesView ? '' : view].filter(Boolean).join(' · ') };
     });
-    const damageChecks = result.damageCloseUps.flatMap(request => {
-        if (!Number.isInteger(request?.photo) || !Number.isInteger(request.damage)) return [];
+    const damageChecks = [];
+    const checkedDamage = new Set();
+    for (const request of result.damageCloseUps) {
+        if (!Number.isInteger(request?.photo) || !Number.isInteger(request.damage)) continue;
         const damage = assessments[request.photo - 1]?.visibleDamage[request.damage - 1];
-        if (!damage?.needsCloseUp) return [];
+        if (!damage?.needsCloseUp) continue;
         const description = damage.description.trim().replace(/[.!?]+$/, '');
-        return [`Take a close-up of the ${description}.`];
-    });
+        const key = `${request.photo}:${request.damage}`;
+        if (checkedDamage.has(key)) continue;
+        checkedDamage.add(key);
+        const alreadyDocumented = await hasMatchingDamageDetail(photos, request.photo - 1, description, snapshot.transcript, signal);
+        if (!alreadyDocumented) damageChecks.push(`Take a close-up of the ${description}.`);
+    }
     const otherChecks = [...photoChecks, ...checks].filter(check => !prescribesCloseUp(check));
     return { checks: [...new Set([...damageChecks, ...otherChecks])], labels, downspoutMeasurements, gutterPhotos };
 }
