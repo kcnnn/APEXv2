@@ -42,10 +42,17 @@ const { chromium } = require('playwright');
             }
             if (instructions.startsWith('Verify whether an existing candidate photo')) {
                 damageComparisons++;
-                assert.equal(input[0].content.filter(block => block.type === 'input_image').length, 2);
-                assert.match(input[0].content[0].text, /siding puncture left of the window/);
+                const description = JSON.parse(input[0].content[0].text).flaggedDamage;
+                const images = input[0].content.filter(block => block.type === 'input_image');
+                let matchingPhoto = 1;
+                if (description === 'dent at the lower-right corner of the door') {
+                    matchingPhoto = images.length === 2 ? 2 : null;
+                } else {
+                    assert.equal(images.length, 2);
+                    assert.equal(description, 'siding puncture left of the window');
+                }
                 await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant',
-                    content: [{ type: 'output_text', text: JSON.stringify({ matchingPhoto: 1 }) }] }] } });
+                    content: [{ type: 'output_text', text: JSON.stringify({ matchingPhoto }) }] }] } });
                 return;
             }
             if (instructions.startsWith('Look specifically for a downspout')) {
@@ -81,6 +88,8 @@ const { chromium } = require('playwright');
                     downspoutMissingNoteFields: !notes.includes('painted') ? (hasMeasurement ? ['size', 'paint'] : ['paint']) : [],
                     checks: stage === 'Roof edge' ? ['Photograph the full roof edge.', 'Inspect the downspout.'] : [],
                     gutterChecks: stage === 'Roof edge' ? ['Take a gutter measurement photo.'] : [], differentDownspout,
+                    reportedDamage: notes.includes('small dent at the lower-right corner of the door') ?
+                        [{ quote: 'small dent at the lower-right corner of the door', description: 'dent at the lower-right corner of the door' }] : [],
                     damageCloseUps: differentDownspout ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
                 if (sameDownspout) {
                     assert.match(instructions, /A usable overview and a note such as "no damage" can satisfy an elevation/);
@@ -282,6 +291,17 @@ const { chromium } = require('playwright');
         assert.equal(await locator('PhotoNotice').innerText(), 'Photo restored.');
         await page.goto(new URL('inspection-review.html', page.url()).href);
         assert.equal(await page.getByRole('heading', { level: 3, name: 'Roof overview', exact: true }).count(), 1);
+        await page.evaluate(() => InspectionStore.note('guidedStage', 'misc'));
+        await page.goto(new URL('inspection-workspace.html', page.url()).href);
+        await locator('UploadInput').setInputFiles(file('door-overview.png'));
+        await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
+        await locator('Notes').fill('No hail damage. There is a small dent at the lower-right corner of the door.');
+        const doorReminder = locator('Checks').getByText('Take a close-up of the dent at the lower-right corner of the door.', { exact: true });
+        await doorReminder.waitFor();
+        await locator('UploadInput').setInputFiles(file('door-dent-detail.png'));
+        await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
+        await waitFor('No follow-ups flagged');
+        assert.equal(await doorReminder.count(), 0);
         assert.deepEqual(errors, []);
         console.log('Guided inspection capture, advisory checks, retry, resumption and reporting passed.');
     } finally {
