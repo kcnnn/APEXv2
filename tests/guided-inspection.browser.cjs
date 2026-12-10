@@ -93,10 +93,10 @@ const { chromium } = require('playwright');
                     reportedDamage: notes.includes('small dent at the lower-right corner of the door') ?
                         [{ quote: 'small dent at the lower-right corner of the door', description: 'dent at the lower-right corner of the door' }] : [],
                     damageCloseUps: differentDownspout ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
-                if (notes.includes('mechanical denting damage to the bottom right corner')) {
+                if (notes.includes('mechanical damage to the bottom right corner')) {
                     result.checks.push('No actionable follow-ups; overview and noted damage are documented.');
                     result.downspoutPhotoChecks = [];
-                    result.reportedDamage = [];
+                    result.reportedDamage = [{ quote: 'mechanical damage to the bottom right corner of the metal door', description: 'door dent' }];
                 }
                 if (sameDownspout) {
                     assert.match(instructions, /A usable overview and a note such as "no damage" can satisfy an elevation/);
@@ -144,8 +144,8 @@ const { chromium } = require('playwright');
         await locator('Done').click();
         await waitFor('then dictate or type');
         assert.equal(photoRequests, 0);
-        await locator('Notes').fill('Front elevation no hail damage there is mechanical denting damage to the bottom right corner of the front metal door');
-        await locator('Checks').getByText('Take a close-up of the mechanical denting at the bottom right corner of the door.', { exact: true }).waitFor();
+        await locator('Notes').fill('Front elevation no hail damage there is mechanical damage to the bottom right corner of the metal door');
+        await locator('Checks').getByText('Take a close-up of the mechanical damage at the bottom right corner of the door.', { exact: true }).waitFor();
         await locator('Checks').getByText('Photograph the downspout with a readable tape measure.', { exact: true }).waitFor();
         assert.doesNotMatch(await locator('Checks').innerText(), /No actionable follow-ups/);
         await locator('Notes').fill('Front elevation. No damage noted to the windows.');
@@ -234,7 +234,7 @@ const { chromium } = require('playwright');
         await locator('UploadInput').setInputFiles(file('siding-puncture-closeup.png'));
         await locator('CaptureStatus').getByText('1 photo saved', { exact: false }).waitFor();
         await locator('Checks').getByText('Photograph the black round downspout with a tape.', { exact: true }).waitFor();
-        assert.equal(damageComparisons, 2);
+        assert.equal(damageComparisons, 1);
         assert.equal(await locator('Checks').getByText(puncturePrompt, { exact: true }).count(), 0);
         await locator('Back').click();
         await locator('Back').click();

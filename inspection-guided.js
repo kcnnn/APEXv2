@@ -93,7 +93,7 @@ function evidence(stage = current()) {
             }
         }
     }
-    const signature = JSON.stringify([9, record.id, stage.key, photos.map(([id, photo]) => [
+    const signature = JSON.stringify([10, record.id, stage.key, photos.map(([id, photo]) => [
         id, photo.revision || photo.capturedAt, photo.storageStatus
     ]), transcript, downspoutReferences, earlierMeasurementPhotos.map(([id, photo]) => [id, photo.revision || photo.capturedAt]),
         priorGutters, earlierGutterPhotos.map(({ id, photo }) => [id, photo.revision || photo.capturedAt])]);
@@ -231,7 +231,8 @@ function followupItem(text, position = index) {
         if (position !== index) goTo(position);
         const kind = downspoutTerm.test(text) && /\b(?:measur\w*|tape|ruler)\b/i.test(text)
             ? 'downspoutMeasurement' : '';
-        void openCamera({ text, kind });
+        const damageTarget = /^Take a close-up of the (.+?)\.?$/i.exec(text)?.[1];
+        void openCamera({ text, kind, damageTarget });
     };
     item.append(button);
     return item;
@@ -239,6 +240,12 @@ function followupItem(text, position = index) {
 
 function show(message, checks = [], retry = false) {
     ui.Status.textContent = message;
+    const snapshot = evidence();
+    const mechanicalDamage = mechanicalDamageFromNotes(snapshot.transcript);
+    const review = stageReview(snapshot);
+    if (mechanicalDamage && (review?.signature !== snapshot.signature || review.error)) {
+        checks = [...new Set([mechanicalDamageReminder(mechanicalDamage), ...checks])];
+    }
     ui.Checks.replaceChildren(...checks.map(text => followupItem(text)));
     ui.Retry.hidden = !retry;
     ui.Enable.hidden = !window.isAPIKeyConfigured() || enabled();
@@ -308,7 +315,7 @@ async function capture(files, qualityWarning = '') {
                 const captureTask = count === 0 ? task?.kind : '';
                 const guidedLabel = captureTask === 'downspoutMeasurement' ? downspoutMeasurementLabel(stage) : undefined;
                 const saved = await store.recordPhoto(stage.section, label, prepared.dataUrl, {
-                    captureTask, guidedLabel,
+                    captureTask, guidedLabel, damageTarget: count === 0 ? task?.damageTarget : undefined,
                     id: `guided-photo:${crypto.randomUUID()}`,
                     elevationKey: stage.elevationKey, convertedFrom: prepared.convertedFrom, qualityWarning
                 });
@@ -456,6 +463,10 @@ async function hasMatchingDamageDetail(photos, sourceIndex, description, transcr
     return false;
 }
 
+function mechanicalDamageReminder(description) {
+    return `Take a close-up of the ${description}.`;
+}
+
 function mechanicalDamageFromNotes(transcript) {
     for (const match of transcript.matchAll(/\bmechanical\s+(dents?|denting)(?:\s+damage)?\b|\bmechanical\s+damage\b/gi)) {
         const preceding = transcript.slice(0, match.index);
@@ -600,14 +611,27 @@ async function runCheck(snapshot, signal) {
         const alreadyDocumented = await hasMatchingDamageDetail(photos, request.photo - 1, description, snapshot.transcript, signal);
         if (!alreadyDocumented) damageChecks.push(`Take a close-up of the ${description}.`);
     }
+    const notedMechanicalDamage = mechanicalDamageFromNotes(snapshot.transcript);
+    if (notedMechanicalDamage) {
+        const detailCandidates = photos.filter(([, photo], index) =>
+            photo.damageTarget?.toLowerCase() === notedMechanicalDamage ||
+            assessments[index].visibleDamage.some(damage => !damage.needsCloseUp &&
+                /\b(?:dent(?:s|ing)?|mechanical damage)\b/i.test(damage.description)));
+        if (!await hasMatchingDamageDetail(detailCandidates, null, notedMechanicalDamage, snapshot.transcript, signal)) {
+            damageChecks.push(mechanicalDamageReminder(notedMechanicalDamage));
+        }
+    }
     const reportedDescriptions = [];
     for (const reported of result.reportedDamage) {
         const quote = typeof reported?.quote === 'string' ? reported.quote.trim() : '';
         const description = typeof reported?.description === 'string' ? reported.description.trim().replace(/[.!?]+$/, '') : '';
         if (!quote || !description || !snapshot.transcript.toLowerCase().includes(quote.toLowerCase())) continue;
+        const component = /\b(door|siding|gutter|downspout|fascia|panel|trim|window frame)\b/i.exec(notedMechanicalDamage || '')?.[1];
+        if (component && /\b(?:dent(?:s|ing)?|mechanical damage)\b/i.test(description) &&
+            (description + ' ' + quote).toLowerCase().includes(component.toLowerCase())) continue;
         reportedDescriptions.push(description);
     }
-    const fallbackDamage = mechanicalDamageFromNotes(snapshot.transcript) || dictatedDent(snapshot.transcript);
+    const fallbackDamage = notedMechanicalDamage ? null : dictatedDent(snapshot.transcript);
     if (fallbackDamage && !reportedDescriptions.some(description =>
         /\bdent(?:s|ing)?\b|\bmechanical damage\b/i.test(description))) {
         reportedDescriptions.push(fallbackDamage);
