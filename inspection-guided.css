@@ -44,3 +44,6 @@
 .guided-viewer-actions input { box-sizing: border-box; display: block; width: 100%; min-height: 44px; margin: .4rem 0; padding: .5rem; font: inherit; }
 #guidedCameraQuality, .guided-photo-warning { color: #8c3015; }
 .guided-photo-warning { display: block; }
+
+.guided-camera-link { padding: .25rem 0; border: 0; background: none; color: #8b1218; text-decoration: underline; text-underline-offset: .15em; font: inherit; text-align: left; cursor: pointer; }
+#guidedCameraTask { margin-block: 0 .65rem; font-weight: 600; }

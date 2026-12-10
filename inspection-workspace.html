@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inspection workspace | APEX</title><link rel="stylesheet" href="inspection-field.css"><link rel="stylesheet" href="inspection-guided.css?v=5"></head>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inspection workspace | APEX</title><link rel="stylesheet" href="inspection-field.css"><link rel="stylesheet" href="inspection-guided.css?v=6"></head>
 <body class="field-page"><main id="fieldWorkspace" class="field-shell">
     <header class="field-header"><a class="field-brand" href="index.html">APEX<span>FIELD WORKSPACE</span></a></header>
     <section id="guidedInspection" class="guided-inspection" aria-labelledby="guidedTitle">
@@ -14,6 +14,7 @@
         <input type="file" id="guidedUploadInput" accept="image/*,.heic,.heif" multiple hidden>
         <button type="button" class="field-button" id="guidedNativeCamera" hidden>Use device camera</button>
         <section id="guidedCameraPanel" class="guided-camera" aria-label="Inspection camera" hidden>
+            <p id="guidedCameraTask" role="status"></p>
             <p id="guidedCameraQuality" role="status"></p>
             <video id="guidedPreview" autoplay muted playsinline aria-label="Live camera preview"></video>
             <div class="guided-actions">
@@ -70,4 +71,4 @@
             <button type="button" class="field-button field-primary" id="guidedOpenFollowups">Finish inspection</button>
         </div>
     </section>
-</main><script src="inspection-store.js?v=3"></script><script src="api-config.js?v=9"></script><script src="observation-extraction.js"></script><script src="inspection-field.js"></script><script type="module" src="inspection-guided.js?v=17"></script></body></html>
+</main><script src="inspection-store.js?v=3"></script><script src="api-config.js?v=9"></script><script src="observation-extraction.js"></script><script src="inspection-field.js"></script><script type="module" src="inspection-guided.js?v=18"></script></body></html>

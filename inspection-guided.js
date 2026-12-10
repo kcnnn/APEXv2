@@ -37,6 +37,7 @@ let cameraStream;
 let openingCamera = false;
 let takingPhoto = false;
 let cameraShots = 0;
+let cameraTask;
 
 const current = () => stages[index];
 const noteId = stage => `guided-note:${stage.key}`;
@@ -207,13 +208,38 @@ ui.PhotoViewer.addEventListener('close', () => {
     viewedPhotoButton = undefined;
 });
 
-function show(message, checks = [], retry = false) {
-    ui.Status.textContent = message;
-    ui.Checks.replaceChildren(...checks.map(text => {
-        const item = document.createElement('li');
+function downspoutMeasurementLabel(stage) {
+    return `${stage.title} · Downspout · Measurement`;
+}
+
+function followupItem(text, position = index) {
+    const item = document.createElement('li');
+    const isPhotoRequest = /^photograph\b/i.test(text) ||
+        (/^(?:take|capture|add|provide|retake|upload|show|document)\b/i.test(text) &&
+            /\b(?:photos?|pictures?|images?|close[ -]?ups?|shots?)\b/i.test(text));
+    if (!isPhotoRequest) {
         item.textContent = text;
         return item;
-    }));
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'guided-camera-link';
+    button.textContent = text;
+    button.onclick = () => {
+        if (openingCamera || cameraStream || importing || microphoneActive || store.isSaving()) return;
+        if (ui.Followups.open) ui.Followups.close();
+        if (position !== index) goTo(position);
+        const kind = downspoutTerm.test(text) && /\b(?:measur\w*|tape|ruler)\b/i.test(text)
+            ? 'downspoutMeasurement' : '';
+        void openCamera({ text, kind });
+    };
+    item.append(button);
+    return item;
+}
+
+function show(message, checks = [], retry = false) {
+    ui.Status.textContent = message;
+    ui.Checks.replaceChildren(...checks.map(text => followupItem(text)));
     ui.Retry.hidden = !retry;
     ui.Enable.hidden = !window.isAPIKeyConfigured() || enabled();
     ui.Setup.hidden = !!window.isAPIKeyConfigured();
@@ -233,6 +259,9 @@ function controls() {
 
 function mount(focus = false) {
     const stage = current();
+    cameraTask = undefined;
+    ui.CameraTask.textContent = '';
+    ui.NativeCamera.hidden = true;
     ui.Progress.textContent = `Stage ${index + 1} of ${stages.length}`;
     ui.Title.textContent = stage.title;
     ui.Notes.value = store.get().observations[noteId(stage)]?.details || '';
@@ -262,6 +291,7 @@ function saveNotes(dictated = false) {
 async function capture(files, qualityWarning = '') {
     if (!files.length || importing) return;
     const { stage, photos } = evidence();
+    const task = cameraTask;
     importing = true;
     controls();
     scheduleCheck();
@@ -275,12 +305,19 @@ async function capture(files, qualityWarning = '') {
                 if (store.get().id !== recordId) throw new Error('The active inspection changed. Reload this workspace.');
                 const number = photos.length + count + 1;
                 const label = `${stage.title} · Photo ${number}`;
+                const captureTask = count === 0 ? task?.kind : '';
+                const guidedLabel = captureTask === 'downspoutMeasurement' ? downspoutMeasurementLabel(stage) : undefined;
                 const saved = await store.recordPhoto(stage.section, label, prepared.dataUrl, {
+                    captureTask, guidedLabel,
                     id: `guided-photo:${crypto.randomUUID()}`,
                     elevationKey: stage.elevationKey, convertedFrom: prepared.convertedFrom, qualityWarning
                 });
                 if (!saved) throw new Error('Photo could not be saved. Add it again.');
                 count++;
+                if (cameraTask === task) {
+                    cameraTask = undefined;
+                    ui.CameraTask.textContent = '';
+                }
             } catch (error) {
                 errors.push(error.message);
             }
@@ -543,6 +580,10 @@ async function runCheck(snapshot, signal) {
     const labels = photos.map(([id, photo], index) => {
         const [subject, view] = subjects.get(index + 1);
         const title = snapshot.stage.title;
+        if (photo.captureTask === 'downspoutMeasurement' && assessments[index].downspoutVisible &&
+            assessments[index].downspoutMeasurementVisible) {
+            return { id, revision: photo.revision, label: downspoutMeasurementLabel(snapshot.stage) };
+        }
         const includesView = !subject && title.toLowerCase().endsWith(` ${view.toLowerCase()}`);
         return { id, revision: photo.revision, label: [title, subject, includesView ? '' : view].filter(Boolean).join(' · ') };
     });
@@ -687,11 +728,7 @@ function renderFollowups() {
         };
         heading.append(jump);
         const list = document.createElement('ul');
-        for (const check of checks) {
-            const item = document.createElement('li');
-            item.textContent = check;
-            list.append(item);
-        }
+        for (const check of checks) list.append(followupItem(check, position));
         section.append(heading, list);
         sections.push(section);
     }
@@ -713,10 +750,15 @@ function goTo(destination) {
     mount(true);
 }
 
-ui.Camera.onclick = async () => {
+async function openCamera(task) {
+    if (openingCamera || cameraStream || importing || microphoneActive) return;
+    cameraTask = task;
+    ui.CameraTask.textContent = task?.text || '';
+    ui.NativeCamera.hidden = true;
     if (!navigator.mediaDevices?.getUserMedia) {
         ui.NativeCamera.hidden = false;
         ui.CaptureStatus.textContent = 'Live camera is unavailable. Use the device camera or add photos.';
+        ui.NativeCamera.focus();
         return;
     }
     openingCamera = true;
@@ -732,16 +774,19 @@ ui.Camera.onclick = async () => {
         cameraShots = 0;
         ui.CameraQuality.textContent = '';
         ui.CaptureStatus.textContent = '';
-        ui.Done.focus();
+        ui.CameraPanel.scrollIntoView({ block: 'start' });
+        ui.Done.focus({ preventScroll: true });
     } catch {
         ui.NativeCamera.hidden = false;
         ui.CaptureStatus.textContent = 'Could not open the live camera. Allow camera access, use the device camera, or add photos.';
+        ui.NativeCamera.focus();
     } finally {
         openingCamera = false;
         controls();
         scheduleCheck(0);
     }
-};
+}
+ui.Camera.onclick = () => void openCamera();
 ui.NativeCamera.onclick = () => ui.CameraInput.click();
 ui.Preview.onloadeddata = controls;
 ui.Shutter.onclick = async () => {
@@ -775,6 +820,8 @@ function closeCamera() {
     cameraStream = undefined;
     ui.Preview.srcObject = null;
     ui.CameraPanel.hidden = true;
+    cameraTask = undefined;
+    ui.CameraTask.textContent = '';
 }
 ui.Done.onclick = () => {
     closeCamera();

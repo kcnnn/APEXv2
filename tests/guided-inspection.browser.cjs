@@ -84,7 +84,7 @@ const { chromium } = require('playwright');
                     assert.match(downspoutReferences[0].summary, /White rectangular downspout/);
                 }
                 const hasMeasurement = photos.some(photo => photo.downspoutMeasurementVisible);
-                result = { labels: photos.map(({ photo }) => ({ photo, subject: ['', 'Window', 'Downspout'][photo - 1], view: ['Overview', 'Close-up', 'Measurement'][photo - 1] })),
+                result = { labels: photos.map(({ photo }) => ({ photo, subject: ['', 'Window', 'Downspout'][photo - 1], view: ['Overview', 'Close-up', 'Detail'][photo - 1] })),
                     downspoutPhotoChecks: hasMeasurement || notes.includes('Fallback')
                         ? [] : ['Photograph the downspout with a readable tape measure.'],
                     downspoutMissingNoteFields: !notes.includes('painted') ? (hasMeasurement ? ['size', 'paint'] : ['paint']) : [],
@@ -197,7 +197,12 @@ const { chromium } = require('playwright');
         assert.equal(await locator('Status').textContent(), '');
         assert.equal(await locator('Checks').locator('li').count(), 2);
 
-        await locator('UploadInput').setInputFiles(file('measurement.png'));
+        await locator('Checks').getByRole('button', { name: 'Photograph the downspout with a readable tape measure.' }).click();
+        await locator('CameraPanel').waitFor({ state: 'visible' });
+        assert.equal(await locator('CameraTask').innerText(), 'Photograph the downspout with a readable tape measure.');
+        await locator('Shutter').click();
+        await locator('Photos').getByText('Front elevation · Downspout · Measurement', { exact: true }).waitFor();
+        await locator('Done').click();
         await locator('Checks').getByText('Record whether the downspout is painted.').waitFor();
         assert.deepEqual(await locator('Checks').locator('li').allTextContents(), ['Record whether the downspout is painted.']);
         await locator('Mic').click();
@@ -263,7 +268,7 @@ const { chromium } = require('playwright');
         const archive = await zip.path();
         execFileSync('unzip', ['-t', archive]);
         const zipNames = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' });
-        assert.match(zipNames, /Front elevation - Downspout - Measurement\.png/);
+        assert.match(zipNames, /Front elevation - Downspout - Measurement\.jpg/);
         const reportReady = page.waitForEvent('download');
         await page.getByRole('button', { name: 'Download report' }).click();
         const report = await reportReady;
