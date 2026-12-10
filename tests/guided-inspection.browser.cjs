@@ -61,7 +61,7 @@ const { chromium } = require('playwright');
                 result = { labels: photos.map(({ photo }) => ({ photo, subject: ['', 'Window', 'Downspout'][photo - 1], view: ['Overview', 'Close-up', 'Measurement'][photo - 1] })),
                     downspoutPhotoChecks: hasMeasurement || notes.includes('Fallback')
                         ? [] : ['Photograph the downspout with a readable tape measure.'],
-                    downspoutNotesChecks: !notes.includes('painted') ? ['Record whether the downspout is painted.'] : [],
+                    downspoutMissingNoteFields: !notes.includes('painted') ? (hasMeasurement ? ['size', 'paint'] : ['paint']) : [],
                     checks: stage === 'Roof edge' ? ['Photograph the full roof edge.', 'Inspect the downspout.'] : [],
                     gutterChecks: stage === 'Roof edge' ? ['Take a gutter measurement photo.'] : [], differentDownspout,
                     damageCloseUps: differentDownspout && photos.length === 1 ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
@@ -161,6 +161,7 @@ const { chromium } = require('playwright');
 
         await locator('UploadInput').setInputFiles(file('measurement.png'));
         await locator('Checks').getByText('Record whether the downspout is painted.').waitFor();
+        assert.deepEqual(await locator('Checks').locator('li').allTextContents(), ['Record whether the downspout is painted.']);
         await locator('Mic').click();
         rejectStageRequest = true;
         await locator('Mic').click();
