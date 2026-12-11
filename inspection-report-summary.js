@@ -1,3 +1,5 @@
+import { gableAssumption } from './inspection-roof-form.js';
+
 const summaryPanel = document.getElementById('reviewObservationSummary');
 const summaryBody = document.getElementById('reviewSummaryBody');
 const summaryStatus = document.getElementById('reviewSummaryStatus');
@@ -97,6 +99,9 @@ async function polishSummary(entries, signal) {
 
 function refreshReportSummary() {
     const record = InspectionStore.get();
+    const roofForm = document.getElementById('reportRoofForm');
+    roofForm.textContent = gableAssumption(record);
+    roofForm.hidden = !roofForm.textContent;
     const entries = reportObservations(record);
     const signature = JSON.stringify([record.id, entries]);
     if (activeSummary?.signature === signature) return activeSummary.promise;

@@ -1,5 +1,6 @@
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
+import { gableAssumption } from './inspection-roof-form.js';
 
 const store = window.InspectionStore;
 const initial = store.get();
@@ -84,6 +85,7 @@ function render() {
     ui.capture.hidden = !session.loss || reviewShown;
     ui.review.hidden = !reviewShown;
     ui.progressText.textContent = ui.reviewProgress.textContent = progress;
+    if (reviewShown) ui.gableAssumption.textContent = gableAssumption(store.get());
     ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
     ui.aiReview.checked = session.ai;
     ui.aiVoice.checked = !!session.aiVoice;

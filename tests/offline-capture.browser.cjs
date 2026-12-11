@@ -102,6 +102,22 @@ const { chromium } = require('playwright');
             const audio = await InspectionStore.readStoredAsset(note.audioKey);
             if (!(audio instanceof Blob) || !audio.size) throw new Error('Voice recording was not restored.');
         });
+        await page.goto(url);
+        await page.getByRole('button', { name: 'Rear slope', exact: true }).click();
+        await upload('rear.png');
+        await page.locator('#progressText').getByText('4 photos captured').waitFor();
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        const assumption = 'Roof: assumed gable based on photos of the front and rear slopes.';
+        await page.getByText(assumption, { exact: true }).waitFor();
+        await page.getByRole('link', { name: 'Open inspection record' }).click();
+        await page.locator('#reportRoofForm').getByText(assumption, { exact: true }).waitFor();
+
+        await page.goto(url);
+        await page.getByRole('button', { name: 'Right slope', exact: true }).click();
+        await upload('right.png');
+        await page.locator('#progressText').getByText('5 photos captured').waitFor();
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        assert.equal(await page.getByText(assumption, { exact: true }).count(), 0);
         assert.deepEqual(errors, []);
         console.log('Offline reload, uploads, reassignment, recorded voice and reconnect labeling passed.');
     } finally {
