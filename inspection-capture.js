@@ -49,6 +49,7 @@ let opening = false;
 let saving = false;
 let encoding = false;
 let recognition;
+let preferLocalRecording = false;
 let speechError = '';
 let stopRequested = false;
 let voiceButton;
@@ -650,11 +651,13 @@ async function recordOfflineVoice(target) {
         recorder.start();
         job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
         ui.voiceStatus.textContent = 'Recording on this device…';
-    } catch {
+    } catch (error) {
         job.microphone?.getTracks().forEach(track => track.stop());
         recording = undefined;
         setVoiceState(ui.voice, 'idle');
-        ui.voiceStatus.textContent = 'Could not record audio. You can enter a note below.';
+        ui.voiceStatus.textContent = error.name === 'NotAllowedError'
+            ? 'Microphone permission was denied. Allow access for this site, or type your note below.'
+            : 'Could not record audio. You can enter a note below.';
         showVoiceFallback();
     }
 }
@@ -725,7 +728,8 @@ function saveOpeningNote(transcript, dictated = true) {
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const offlineRecordingAvailable = () => !!(window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
 function setVoiceState(button, state) {
-    const start = button === ui.openingVoice ? 'Start dictation' : 'Start voice note';
+    const start = button === ui.openingVoice ? 'Start dictation'
+        : preferLocalRecording ? 'Record voice note' : 'Start voice note';
     const stop = button === ui.openingVoice ? 'Stop dictation' : 'Stop voice note';
     button.textContent = state === 'active' ? stop : state === 'finishing' ? 'Finishing…' : start;
     button.toggleAttribute('data-recording', state === 'active');
@@ -758,9 +762,19 @@ function startVoice(button, status, save, onUnavailable) {
         }
     };
     speech.onerror = event => {
-        if (event.error === 'no-speech') return;
-        speechError = 'Dictation unavailable. Check microphone permission and try again.';
-        onUnavailable?.();
+        if (event.error === 'no-speech' || (event.error === 'aborted' && stopRequested)) return;
+        const errors = {
+            'not-allowed': 'The browser blocked microphone or speech access. Allow microphone access for this site, then retry.',
+            'service-not-allowed': 'This browser blocked live speech recognition.',
+            network: 'The browser’s speech service couldn’t connect.',
+            'audio-capture': 'The browser couldn’t access the microphone. Check site permissions and try again.',
+            'language-not-supported': 'The browser doesn’t support live recognition for this language.'
+        };
+        const localFallback = button === ui.voice && offlineRecordingAvailable() && event.error !== 'not-allowed';
+        if (localFallback) preferLocalRecording = true;
+        speechError = (errors[event.error] || 'The browser stopped live dictation.') +
+            (localFallback ? ' Tap Record voice note to save audio on this device.' : '');
+        if (!localFallback) onUnavailable?.();
     };
     speech.onend = () => {
         if (recognition !== speech) return;
@@ -778,9 +792,12 @@ function startVoice(button, status, save, onUnavailable) {
     catch {
         recognition = undefined;
         voiceButton = undefined;
+        const localFallback = button === ui.voice && offlineRecordingAvailable();
+        if (localFallback) preferLocalRecording = true;
         setVoiceState(button, 'idle');
-        status.textContent = 'Unable to start dictation.';
-        onUnavailable?.();
+        status.textContent = localFallback ? 'Live dictation couldn’t start. Tap Record voice note to save audio on this device.'
+            : 'Unable to start dictation.';
+        if (!localFallback) onUnavailable?.();
     }
 }
 
@@ -806,9 +823,13 @@ function stopVoice() {
 }
 
 function bindDictation(button, status, save, onUnavailable) {
-    button.disabled = !SpeechRecognition;
-    if (!SpeechRecognition) {
-        status.textContent = 'Dictation is unavailable in this browser.';
+    const localOnly = button === ui.voice && !SpeechRecognition && offlineRecordingAvailable();
+    button.disabled = !SpeechRecognition && !localOnly;
+    if (localOnly) {
+        preferLocalRecording = true;
+        setVoiceState(button, 'idle');
+    } else if (!SpeechRecognition) {
+        status.textContent = 'Live dictation is unavailable in this browser.';
         onUnavailable?.();
     }
     button.onclick = () => {
@@ -820,7 +841,7 @@ function bindDictation(button, status, save, onUnavailable) {
             return;
         }
         countTap();
-        if (button === ui.voice && (!navigator.onLine || !SpeechRecognition) && offlineRecordingAvailable()) {
+        if (button === ui.voice && (!navigator.onLine || preferLocalRecording || !SpeechRecognition) && offlineRecordingAvailable()) {
             void recordOfflineVoice(activeItem());
             return;
         }

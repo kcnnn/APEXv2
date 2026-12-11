@@ -1,0 +1,47 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+(async () => {
+    const browser = await chromium.launch({
+        ...(process.env.APEX_CHROMIUM ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' }),
+        args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+    });
+    try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
+        await page.addInitScript(() => {
+            window.speechFailure = 'not-allowed';
+            window.SpeechRecognition = class {
+                start() {
+                    this.onerror({ error: window.speechFailure });
+                    this.onend();
+                }
+            };
+        });
+        const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
+        await page.goto(url);
+        await page.evaluate(() => {
+            InspectionStore.note('fieldCapture', { loss: 'hail', active: 'front', taps: 0 });
+        });
+        await page.reload();
+        const start = page.getByRole('button', { name: 'Start voice note', exact: true });
+        await start.tap();
+        await page.getByText(/browser blocked microphone or speech access/).waitFor();
+        assert.equal(await page.getByLabel('Field note', { exact: true }).isVisible(), true);
+        await page.evaluate(() => { window.speechFailure = 'network'; });
+        await start.tap();
+        await page.getByText(/speech service couldn’t connect/).waitFor();
+        await page.getByRole('button', { name: 'Record voice note', exact: true }).tap();
+        await page.getByText('Recording on this device…').waitFor();
+        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+        await page.getByText('Voice recording saved on this device.').waitFor();
+        const localAudio = await page.evaluate(async () => {
+            const note = Object.values(InspectionStore.get().observations).find(note => note.audioPending);
+            const audio = note && await InspectionStore.readStoredAsset(note.audioKey);
+            return audio instanceof Blob && audio.size > 0 && note.location === 'Front elevation';
+        });
+        assert.equal(localAudio, true);
+        console.log('Microphone denial is distinguished from a speech-service failure, and local recording works.');
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });
