@@ -15,6 +15,7 @@ const softMetals = { id: 'soft-metals', label: 'Soft metals close-up', section: 
 const collateral = { id: 'collateral', label: 'Collateral damage', section: 'Miscellaneous' };
 const ceilings = { id: 'ceilings', label: 'Interior ceilings', section: 'Miscellaneous' };
 const testSquare = { id: 'test-square', label: 'Hail test square', section: 'Hail documentation' };
+const risk = { id: 'risk', label: 'Risk', section: 'Miscellaneous' };
 const lossDetail = { id: 'loss-detail', label: 'Loss detail', section: 'Miscellaneous' };
 const subjectsByLoss = {
     hail: [...elevations, ...slopes, softMetals, collateral, testSquare, ceilings],
@@ -39,7 +40,7 @@ let releaseRequested = false;
 let fileTarget;
 let retakeId;
 
-const items = () => session.loss ? [lossDetail, ...(subjectsByLoss[session.loss] || [])] : [];
+const items = () => session.loss ? [risk, lossDetail, ...(subjectsByLoss[session.loss] || [])] : [];
 const activeItem = () => items().find(item => item.id === session.active) || lossDetail;
 const savedPhotos = () => Object.entries(store.get().photos)
     .filter(([, photo]) => photo.fieldCaptureShot && photo.storageStatus === 'saved')
@@ -326,7 +327,7 @@ function saveOpeningNote(transcript, dictated = true) {
     }, { clearDraft: false });
     session.loss = loss;
     delete session.openingDraft;
-    session.active = lossDetail.id;
+    session.active = risk.id;
     persist();
     render();
     ui.captureTitle.setAttribute('tabindex', '-1');
@@ -481,5 +482,9 @@ window.addEventListener('pagehide', () => {
     stopVoice();
 });
 
+// Older sessions may have opened capture on Loss detail before taking any photos.
+if (session.loss && (!session.active || session.active === lossDetail.id) && !savedPhotos().length) {
+    session.active = risk.id;
+}
 render();
 void checkSavedPhotos(reviewShown);
