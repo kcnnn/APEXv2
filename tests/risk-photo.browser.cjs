@@ -32,11 +32,19 @@ const { chromium } = require('playwright');
         await context.setOffline(true);
         await page.reload();
         await page.getByRole('button', { name: 'Open camera' }).tap();
-        await page.getByRole('button', { name: 'Take photo' }).tap();
+        for (const id of ['voice', 'typeVoiceNote', 'addPhoto', 'subjects', 'closeCamera']) {
+            assert.equal(await page.locator('#' + id).isVisible(), false, id + ' is hidden during Risk capture');
+        }
+        await page.getByRole('button', { name: 'Take Risk photo', exact: true }).tap();
         await page.locator('#cameraPanel').waitFor({ state: 'hidden' });
         assert.equal(await page.locator('#preview').evaluate(video => video.srcObject), null);
         await page.locator('#progressText').getByText('1 photo captured').waitFor();
         assert.equal(checks, 0);
+        await page.locator('#cameraTarget').getByText('Front elevation', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Start voice note' }).waitFor();
+        assert.equal(await page.evaluate(() => InspectionStore.get().notes.fieldCapture.active), 'front');
+        await page.reload();
+        await page.locator('#cameraTarget').getByText('Front elevation', { exact: true }).waitFor();
 
         await page.goto(base + '/inspection-review.html');
         const reportStatus = page.locator('#reportRiskStatus');
@@ -51,7 +59,7 @@ const { chromium } = require('playwright');
 
         await page.goto(capture + '?review=1');
         await page.getByRole('button', { name: 'Risk ' + issue }).tap();
-        await page.getByRole('button', { name: 'Take photo' }).tap();
+        await page.getByRole('button', { name: 'Take Risk photo', exact: true }).tap();
         await page.getByRole('heading', { name: 'Field review' }).waitFor();
         await page.waitForFunction(() => {
             const record = InspectionStore.get();

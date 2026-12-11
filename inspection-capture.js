@@ -83,7 +83,11 @@ function countTap() {
 }
 
 function renderCamera() {
+    const riskMode = activeItem() === risk;
+    ui.capture.toggleAttribute('data-risk', riskMode);
     ui.captureDock.toggleAttribute('data-live', !!stream);
+    ui.captureDock.toggleAttribute('data-camera-fallback', !ui.deviceCamera.hidden);
+    ui.shutter.textContent = riskMode ? 'Take Risk photo' : 'Take photo';
     ui.cameraPanel.hidden = !stream;
     ui.shutterActions.hidden = !stream;
     ui.openCamera.hidden = !!stream;
@@ -413,6 +417,12 @@ async function savePhoto(file, target, canvas) {
         if (target === risk || returnToReview || task) stopCamera();
         if (returnToReview) reviewShown = true;
         retakeId = undefined;
+        if (target === risk) {
+            session.active = elevations[0].id;
+            lastFieldNoteId = undefined;
+            ui.deviceCamera.hidden = true;
+            persist();
+        }
         void checkSavedPhotos();
     } catch (error) {
         ui.captureStatus.textContent = error.message;
@@ -927,7 +937,9 @@ window.addEventListener('pagehide', () => {
 });
 
 // Older sessions may have opened capture on Loss detail before taking any photos.
-if (session.loss && (!session.active || session.active === lossDetail.id) && !savedPhotos().length) {
+if (session.loss && session.active === risk.id && currentRiskPhoto(initial)) {
+    session.active = elevations[0].id;
+} else if (session.loss && (!session.active || session.active === lossDetail.id) && !savedPhotos().length) {
     session.active = risk.id;
 }
 window.addEventListener('online', () => {
