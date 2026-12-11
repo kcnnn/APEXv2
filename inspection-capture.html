@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css">
+    <link rel="stylesheet" href="inspection-capture.css?v=2">
 </head>
 <body>
     <main>
@@ -31,10 +31,8 @@
                 <h1 id="captureTitle">Field capture</h1>
                 <button id="reviewButton" type="button">Review</button>
             </div>
-            <div class="progress">
-                <strong id="progressText" aria-live="polite"></strong>
-                <progress id="progressBar" aria-label="Capture progress"></progress>
-            </div>
+            <p><strong id="progressText" aria-live="polite"></strong></p>
+            <button id="openCamera" class="primary" type="button">Open camera</button>
             <div id="cameraPanel" hidden>
                 <video id="preview" autoplay muted playsinline aria-label="Camera preview"></video>
                 <strong id="cameraTarget"></strong>
@@ -42,8 +40,8 @@
                 <button id="closeCamera" type="button">Close camera</button>
             </div>
             <p id="captureStatus" role="status"></p>
-            <p id="nextShot" aria-live="polite"></p>
-            <ol id="checklist" aria-label="Photo checklist"></ol>
+            <h2>Photo labels</h2>
+            <ul id="subjects" aria-label="Photo labels"></ul>
             <div class="capture-controls">
                 <button id="voice" type="button">Hold to talk</button>
                 <button id="deviceCamera" type="button" hidden>Device camera</button>
@@ -67,12 +65,12 @@
         </section>
         <details id="settings">
             <summary>Background review settings</summary>
-            <label><input id="aiReview" type="checkbox"> Send checklist photos to OpenAI to check their labels and quality</label>
+            <label><input id="aiReview" type="checkbox"> Send field photos to OpenAI to check their labels and quality</label>
             <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
         </details>
     </main>
     <script src="inspection-store.js?v=4"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js"></script>
+    <script type="module" src="inspection-capture.js?v=2"></script>
 </body>
 </html>

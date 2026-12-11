@@ -31,11 +31,10 @@ button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
 .primary, .shutter, #voice[data-recording], #openingVoice[data-recording] { background: #a71320; color: white; border-color: #a71320; }
 form:not([hidden]) { display: grid; gap: .75rem; }
-progress { width: 100%; height: .75rem; display: block; margin: .45rem 0 1rem; }
-ol, ul { list-style: none; padding: 0; display: grid; gap: .4rem; }
-ol button, ul button { width: 100%; text-align: left; }
-ol button[aria-current="step"] { border-color: #a71320; box-shadow: inset 3px 0 #a71320; font-weight: 700; }
-ol button span { float: right; color: #4d5155; }
+ul { list-style: none; padding: 0; display: grid; gap: .4rem; }
+ul button { width: 100%; text-align: left; }
+#subjects button[aria-pressed="true"] { border-color: #a71320; box-shadow: inset 3px 0 #a71320; font-weight: 700; }
+#subjects button span { float: right; color: #4d5155; }
 #cameraPanel { background: #202225; color: white; border-radius: .75rem; padding: .75rem; }
 video { display: block; width: 100%; max-height: 35vh; background: #111; }
 #cameraTarget { display: block; margin: .6rem 0; }

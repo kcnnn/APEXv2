@@ -15,7 +15,8 @@ const softMetals = { id: 'soft-metals', label: 'Soft metals close-up', section: 
 const collateral = { id: 'collateral', label: 'Collateral damage', section: 'Miscellaneous' };
 const ceilings = { id: 'ceilings', label: 'Interior ceilings', section: 'Miscellaneous' };
 const testSquare = { id: 'test-square', label: 'Hail test square', section: 'Hail documentation' };
-const plans = {
+const lossDetail = { id: 'loss-detail', label: 'Loss detail', section: 'Miscellaneous' };
+const subjectsByLoss = {
     hail: [...elevations, ...slopes, softMetals, collateral, testSquare, ceilings],
     wind: [...elevations, ...slopes, { id: 'wind-detail', label: 'Wind damage close-up', section: 'Shingles' }, collateral, ceilings],
     water: [ceilings, { id: 'interior-detail', label: 'Interior damage close-up', section: 'Miscellaneous' }, ...elevations],
@@ -26,7 +27,7 @@ const lossNames = { hail: 'Hail', wind: 'Wind', water: 'Water', other: 'Other' }
 const session = initial.notes.fieldCapture || { loss: '', active: '', taps: 0, ai: false };
 const aiJobs = new Set();
 const reviewRequested = new URLSearchParams(location.search).has('review');
-let reviewShown = reviewRequested && !!plans[session.loss];
+let reviewShown = reviewRequested && !!subjectsByLoss[session.loss];
 if (reviewRequested && !reviewShown) location.replace('inspection-review.html');
 let stream;
 let opening = false;
@@ -36,19 +37,13 @@ let recognition;
 let speechError = '';
 let releaseRequested = false;
 let fileTarget;
-let retaking = false;
+let retakeId;
 
-const items = () => plans[session.loss] || [];
-const activeItem = () => items().find(item => item.id === session.active);
-const photosFor = () => {
-    const photos = new Map();
-    for (const [id, photo] of Object.entries(store.get().photos)) {
-        if (photo.fieldCaptureShot && photo.storageStatus === 'saved') {
-            photos.set(photo.fieldCaptureShot, { ...photo, id });
-        }
-    }
-    return photos;
-};
+const items = () => session.loss ? [lossDetail, ...(subjectsByLoss[session.loss] || [])] : [];
+const activeItem = () => items().find(item => item.id === session.active) || lossDetail;
+const savedPhotos = () => Object.entries(store.get().photos)
+    .filter(([, photo]) => photo.fieldCaptureShot && photo.storageStatus === 'saved')
+    .map(([id, photo]) => ({ ...photo, id }));
 const persist = () => {
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
     store.note('fieldCapture', session);
@@ -60,37 +55,38 @@ function countTap() {
 }
 
 function render() {
-    const plan = items();
-    const photos = photosFor();
-    const captured = plan.filter(item => photos.has(item.id)).length;
-    const progress = captured + ' of ' + plan.length + ' captured';
-    ui.setup.hidden = !!plan.length;
-    ui.capture.hidden = !plan.length || reviewShown;
+    const subjects = items();
+    const photos = savedPhotos();
+    const counts = new Map();
+    for (const photo of photos) counts.set(photo.fieldCaptureShot, (counts.get(photo.fieldCaptureShot) || 0) + 1);
+    const progress = photos.length + (photos.length === 1 ? ' photo captured' : ' photos captured');
+    ui.setup.hidden = !!session.loss;
+    ui.capture.hidden = !session.loss || reviewShown;
     ui.review.hidden = !reviewShown;
     ui.progressText.textContent = ui.reviewProgress.textContent = progress;
-    ui.progressBar.max = plan.length || 1;
-    ui.progressBar.value = captured;
     ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
     ui.aiReview.checked = session.ai;
-    ui.captureTitle.textContent = plan.length ? lossNames[session.loss] + ' capture' : 'Field capture';
-    ui.nextShot.textContent = activeItem() ? 'Next shot · ' + activeItem().label : 'Checklist captured';
-    ui.cameraTarget.textContent = activeItem()?.label || '';
+    ui.captureTitle.textContent = session.loss ? lossNames[session.loss] + ' capture' : 'Field capture';
+    ui.openCamera.hidden = !!stream;
+    ui.openCamera.disabled = opening || saving;
+    ui.cameraTarget.textContent = activeItem().label;
     ui.shutter.disabled = saving || encoding || !ui.preview.videoWidth || !activeItem();
     ui.closeCamera.disabled = saving || encoding;
     ui.addPhoto.disabled = opening || saving || encoding || !activeItem();
     ui.deviceCamera.disabled = ui.addPhoto.disabled;
     ui.reviewButton.disabled = opening || saving || encoding;
-    ui.checklist.replaceChildren(...plan.map(item => {
+    ui.subjects.replaceChildren(...subjects.map(item => {
         const li = document.createElement('li');
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.shot = item.id;
         button.textContent = item.label;
         button.disabled = opening || saving || encoding;
-        if (session.active === item.id) button.setAttribute('aria-current', 'step');
-        if (photos.has(item.id)) {
+        button.setAttribute('aria-pressed', String(activeItem().id === item.id));
+        const count = counts.get(item.id);
+        if (count) {
             const status = document.createElement('span');
-            status.textContent = 'Captured';
+            status.textContent = count + (count === 1 ? ' photo' : ' photos');
             button.append(status);
         }
         button.onclick = () => selectShot(item);
@@ -103,29 +99,33 @@ function render() {
 function renderExceptions(photos) {
     const checks = store.get().notes;
     const exceptions = [];
+    const retaken = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
+    const counts = new Map();
     let unchecked = 0;
-    for (const item of items()) {
-        const photo = photos.get(item.id);
-        const check = photo && checks['fieldPhotoReview:' + photo.revision];
-        const label = photo?.guidedLabel || photo?.label;
-        const issue = !photo ? 'Required shot missing'
-            : !label?.trim() ? 'Photo needs a label'
-            : photo.qualityWarning || (session.ai ? check?.issue : '');
-        if (photo && (!check || check.failed)) unchecked++;
-        if (issue) exceptions.push({ item, issue });
+    for (const photo of photos) {
+        const subject = photo.fieldCaptureShot;
+        const number = (counts.get(subject) || 0) + 1;
+        counts.set(subject, number);
+        if (retaken.has(photo.id)) continue;
+        const check = checks['fieldPhotoReview:' + photo.revision];
+        const label = photo.guidedLabel || photo.label;
+        const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (session.ai ? check?.issue : '');
+        if (!check || check.failed) unchecked++;
+        if (issue) exceptions.push({ photo, number, issue });
     }
     ui.exceptionCount.textContent = exceptions.length
-        ? exceptions.length + (exceptions.length === 1 ? ' item needs attention' : ' items need attention')
-        : 'No exceptions flagged';
-    ui.exceptions.replaceChildren(...exceptions.map(({ item, issue }) => {
+        ? exceptions.length + (exceptions.length === 1 ? ' photo needs attention' : ' photos need attention')
+        : photos.length ? 'No photo issues flagged' : 'No photos captured yet';
+    ui.exceptions.replaceChildren(...exceptions.map(({ photo, number, issue }) => {
         const li = document.createElement('li');
         const button = document.createElement('button');
         const detail = document.createElement('small');
+        const item = items().find(candidate => candidate.id === photo.fieldCaptureShot) || lossDetail;
         button.type = 'button';
-        button.textContent = item.label;
+        button.textContent = (photo.guidedLabel || photo.label || item.label) + ' · Photo ' + number;
         detail.textContent = issue;
         button.append(detail);
-        button.onclick = () => selectShot(item, true);
+        button.onclick = () => selectShot(item, photo.id);
         li.append(button);
         return li;
     }));
@@ -139,12 +139,13 @@ function stopCamera() {
     stream = undefined;
     ui.preview.srcObject = null;
     ui.cameraPanel.hidden = true;
+    ui.openCamera.hidden = false;
 }
 
-async function selectShot(item, fromReview = false) {
+async function selectShot(item, photoId) {
     if (opening || saving || encoding) return;
     reviewShown = false;
-    retaking = fromReview;
+    retakeId = photoId;
     session.active = item.id;
     persist();
     ui.captureStatus.textContent = '';
@@ -183,8 +184,7 @@ async function savePhoto(file, target, canvas) {
     if (saving || !target || !file) return;
     saving = true;
     render();
-    let savedPhoto;
-    let previous;
+    const replaces = retakeId;
     try {
         const prepared = await preparePhoto(file);
         if (!canvas) {
@@ -198,28 +198,20 @@ async function savePhoto(file, target, canvas) {
         }
         const qualityWarning = cameraPhotoWarning(canvas);
         if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
-        previous = photosFor().get(target.id);
         const id = 'field-photo:' + crypto.randomUUID();
         const saved = await store.recordPhoto(target.section, target.label, prepared.dataUrl, {
             id, fieldCaptureShot: target.id, elevationKey: target.elevationKey,
-            qualityWarning, convertedFrom: prepared.convertedFrom
+            qualityWarning, convertedFrom: prepared.convertedFrom,
+            ...(replaces ? { fieldCaptureRetakeOf: replaces } : {})
         });
         if (!saved) throw new Error('Photo could not be saved. Try again.');
-        savedPhoto = { ...store.get().photos[id], id };
-        if (previous) {
-            try { store.deleteReviewItem('photos', previous.id); }
-            catch { /* The newer saved photo still takes precedence. */ }
-        }
-        const plan = items();
-        const photos = photosFor();
-        const nextIndex = plan.findIndex(item => item.id === target.id) + 1;
-        const next = [...plan.slice(nextIndex), ...plan.slice(0, nextIndex)].find(item => !photos.has(item.id));
-        session.active = next?.id || '';
-        persist();
+        const savedPhoto = { ...store.get().photos[id], id };
         ui.captureStatus.textContent = '';
-        if (retaking || !next) stopCamera();
-        if (retaking) reviewShown = true;
-        retaking = false;
+        if (replaces) {
+            stopCamera();
+            reviewShown = true;
+        }
+        retakeId = undefined;
         void checkPhoto(target, savedPhoto);
     } catch (error) {
         ui.captureStatus.textContent = error.message;
@@ -262,19 +254,22 @@ async function checkPhoto(item, photo, retry = false) {
         }
     } finally {
         aiJobs.delete(photo.revision);
-        if (reviewShown) renderExceptions(photosFor());
+        if (reviewShown) renderExceptions(savedPhotos());
     }
 }
 
 async function checkSavedPhotos(retry = false) {
-    const photos = photosFor();
-    for (const item of items()) {
-        const photo = photos.get(item.id);
-        if (photo) await checkPhoto(item, photo, retry);
+    const photos = savedPhotos();
+    const retaken = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
+    for (const photo of photos) {
+        if (retaken.has(photo.id)) continue;
+        const item = items().find(candidate => candidate.id === photo.fieldCaptureShot) || lossDetail;
+        await checkPhoto(item, photo, retry);
     }
 }
 
 function showReview() {
+    retakeId = undefined;
     stopCamera();
     reviewShown = true;
     void checkSavedPhotos(true);
@@ -331,8 +326,7 @@ function saveOpeningNote(transcript, dictated = true) {
     }, { clearDraft: false });
     session.loss = loss;
     delete session.openingDraft;
-    const photos = photosFor();
-    session.active = items().find(item => !photos.has(item.id))?.id || '';
+    session.active = lossDetail.id;
     persist();
     render();
     ui.captureTitle.setAttribute('tabindex', '-1');
@@ -416,7 +410,6 @@ function bindDictation(button, status, save, onUnavailable) {
     };
 }
 
-if (!activeItem()) session.active = items().find(item => !photosFor().has(item.id))?.id || '';
 ui.claimAddress.textContent = initial.property?.address || '';
 ui.openingTranscript.textContent = session.openingDraft || '';
 const showOpeningFallback = () => {
@@ -463,6 +456,7 @@ ui.shutter.onclick = () => {
         }
     }, 'image/jpeg', .95);
 };
+ui.openCamera.onclick = () => selectShot(activeItem(), retakeId);
 ui.closeCamera.onclick = stopCamera;
 ui.deviceCamera.onclick = () => openPicker(ui.nativePhoto);
 ui.addPhoto.onclick = () => openPicker(ui.filePhoto);
