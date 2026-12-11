@@ -1,0 +1,110 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+(async () => {
+    const browser = await chromium.launch({
+        ...(process.env.APEX_CHROMIUM ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' }),
+        args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+    });
+    try {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+        const page = await context.newPage();
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        const apiCalls = [];
+        await context.route('https://api.openai.com/v1/responses', route => {
+            const content = route.request().postDataJSON().input[0].content;
+            const input = JSON.parse(content[1].text);
+            apiCalls.push(input);
+            const details = input.location === 'Roof · Front slope'
+                ? { subject: 'Shingle', view: 'Close-up' }
+                : apiCalls.filter(call => call.location === 'Front elevation').length === 1
+                    ? { subject: '', view: 'Overview' } : { subject: 'Window', view: 'Close-up' };
+            const text = JSON.stringify({ issue: '', ...details });
+            return route.fulfill({ json: { output: [{ content: [{ type: 'output_text', text }] }] } });
+        });
+        let transcriptions = 0;
+        await context.route('https://api.openai.com/v1/audio/transcriptions', route => {
+            transcriptions++;
+            return route.fulfill({ json: { text: 'Front slope, eight hits per square.' } });
+        });
+        const baseURL = process.env.APEX_TEST_URL || 'http://127.0.0.1:8000';
+        const url = baseURL + '/inspection-capture.html';
+        await page.goto(url);
+        await page.evaluate(async () => {
+            await navigator.serviceWorker.ready;
+            InspectionStore.note('fieldCapture', { loss: 'hail', active: 'front', ai: true, aiVoice: true, taps: 0 });
+            localStorage.setItem('chatgpt_api_key', 'sk-test');
+        });
+        await page.waitForFunction(() => navigator.serviceWorker.controller);
+        await context.setOffline(true);
+        await page.reload();
+        await page.getByText(/Offline · Photos and notes/).waitFor();
+        assert.deepEqual(await page.locator('#subjects h2').allTextContents(), ['Elevations', 'Roof', 'Interior / Other']);
+        const png = await page.evaluate(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 64;
+            const context = canvas.getContext('2d');
+            context.fillStyle = '#777';
+            context.fillRect(0, 0, 64, 64);
+            return canvas.toDataURL('image/png').split(',')[1];
+        });
+        const upload = async name => {
+            const chooser = page.waitForEvent('filechooser');
+            await page.getByRole('button', { name: 'Add photo' }).click();
+            await (await chooser).setFiles({ name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+        };
+        await page.getByRole('button', { name: 'Front elevation', exact: true }).click();
+        await upload('wide.png');
+        await page.getByText('1 photo captured', { exact: true }).filter({ visible: true }).waitFor();
+        await upload('window.png');
+        await page.getByText('2 photos captured', { exact: true }).filter({ visible: true }).waitFor();
+        await page.getByRole('button', { name: 'Roof', exact: true }).click();
+        await upload('shingle.png');
+        await page.getByText('3 photos captured', { exact: true }).filter({ visible: true }).waitFor();
+        await page.getByRole('button', { name: 'Front slope', exact: true }).click();
+        await page.getByRole('button', { name: 'Hold to talk' }).focus();
+        await page.keyboard.down('Space');
+        await page.getByText('Recording on this device…').waitFor();
+        await page.keyboard.up('Space');
+        await page.getByText('Voice recording saved on this device.', { exact: true }).waitFor();
+        assert.equal(apiCalls.length, 0);
+        assert.equal(transcriptions, 0);
+
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.getByText('AI labeling will resume when you reconnect.').waitFor();
+        await page.getByText('Organize photos', { exact: true }).click();
+        await page.getByRole('combobox', { name: 'Move Roof', exact: true }).selectOption('front-slope');
+        await page.reload();
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.getByText('Front slope · Voice recording saved on this device', { exact: false }).waitFor();
+        assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos).at(-1).label), 'Roof · Front slope');
+        await context.setOffline(false);
+        await page.waitForFunction(() => {
+            const record = InspectionStore.get();
+            return Object.values(record.photos).some(photo => photo.guidedLabel === 'Roof · Front slope · Shingle · Close-up') &&
+                Object.values(record.observations).some(note => note.hitsPerSquare === 8 && !note.audioPending);
+        });
+        const photos = await page.evaluate(() => Object.values(InspectionStore.get().photos));
+        assert.deepEqual(photos.map(photo => photo.guidedLabel), [
+            'Front elevation · Overview', 'Front elevation · Window · Close-up', 'Roof · Front slope · Shingle · Close-up'
+        ]);
+        assert.equal(transcriptions, 1);
+        await context.setOffline(true);
+        await page.goto(baseURL + '/inspection-review.html');
+        await page.getByRole('heading', { name: 'Roof · Front slope · Shingle · Close-up' }).waitFor();
+        await page.getByText(/eight hits per square/, { exact: false }).first().waitFor();
+        await page.evaluate(async () => {
+            const { createBackup, restoreBackup } = await import('./inspection-backup.js');
+            const bundle = await createBackup();
+            await restoreBackup(bundle);
+            const note = Object.values(InspectionStore.get().observations).find(item => item.audioKey);
+            const audio = await InspectionStore.readStoredAsset(note.audioKey);
+            if (!(audio instanceof Blob) || !audio.size) throw new Error('Voice recording was not restored.');
+        });
+        assert.deepEqual(errors, []);
+        console.log('Offline reload, uploads, reassignment, recorded voice and reconnect labeling passed.');
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

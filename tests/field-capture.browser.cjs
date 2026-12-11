@@ -75,7 +75,7 @@ const { chromium } = require('playwright');
         assert.equal(note.location, 'North slope');
         assert.equal(note.hitsPerSquare, 8);
         await page.getByText('Background review settings').click();
-        await page.getByRole('checkbox', { name: /Send field photos/ }).check();
+        await page.getByRole('checkbox', { name: /Use OpenAI to label/ }).check();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await page.getByText('2 photos need attention').waitFor();
         assert.equal(await page.getByText('Required shot missing').count(), 0);

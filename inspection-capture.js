@@ -11,14 +11,25 @@ const elevations = ['Front', 'Right', 'Rear', 'Left'].map(side => ({
 const slopes = ['North', 'East', 'South', 'West'].map(direction => ({
     id: direction.toLowerCase(), label: direction + ' slope', section: 'Roof overview'
 }));
+const roof = { id: 'roof', label: 'Roof', section: 'Roof overview' };
+const hailSlopes = ['Front', 'Right', 'Rear', 'Left'].map(side => ({
+    id: side.toLowerCase() + '-slope', label: side + ' slope', section: 'Roof overview'
+}));
+const interior = { id: 'interior', label: 'Interior', section: 'Miscellaneous' };
 const softMetals = { id: 'soft-metals', label: 'Soft metals close-up', section: 'Accessories' };
 const collateral = { id: 'collateral', label: 'Collateral damage', section: 'Miscellaneous' };
 const ceilings = { id: 'ceilings', label: 'Interior ceilings', section: 'Miscellaneous' };
 const testSquare = { id: 'test-square', label: 'Hail test square', section: 'Hail documentation' };
 const risk = { id: 'risk', label: 'Risk', section: 'Miscellaneous' };
 const lossDetail = { id: 'loss-detail', label: 'Loss detail', section: 'Miscellaneous' };
+const hailGroups = [
+    ['Elevations', [risk, ...elevations]],
+    ['Roof', [roof, ...hailSlopes]],
+    ['Interior / Other', [interior, lossDetail]]
+];
+const hailSubjects = hailGroups.flatMap(([, items]) => items);
 const subjectsByLoss = {
-    hail: [...elevations, ...slopes, softMetals, collateral, testSquare, ceilings],
+    hail: hailSubjects,
     wind: [...elevations, ...slopes, { id: 'wind-detail', label: 'Wind damage close-up', section: 'Shingles' }, collateral, ceilings],
     water: [ceilings, { id: 'interior-detail', label: 'Interior damage close-up', section: 'Miscellaneous' }, ...elevations],
     other: [...elevations, collateral, ceilings]
@@ -40,8 +51,16 @@ let releaseRequested = false;
 let fileTarget;
 let retakeId;
 
-const items = () => session.loss ? [risk, lossDetail, ...(subjectsByLoss[session.loss] || [])] : [];
-const activeItem = () => items().find(item => item.id === session.active) || lossDetail;
+const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
+    : [risk, lossDetail, ...(subjectsByLoss[session.loss] || [])];
+function subjectFor(id) {
+    return items().find(item => item.id === id) ||
+        [...slopes, softMetals, collateral, testSquare, ceilings].find(item => item.id === id) || lossDetail;
+}
+const photoLabel = item => session.loss === 'hail' && (hailSlopes.includes(item) || slopes.includes(item))
+    ? 'Roof · ' + item.label : item.label;
+
+const activeItem = () => subjectFor(session.active);
 const savedPhotos = () => Object.entries(store.get().photos)
     .filter(([, photo]) => photo.fieldCaptureShot && photo.storageStatus === 'saved')
     .map(([id, photo]) => ({ ...photo, id }));
@@ -67,16 +86,17 @@ function render() {
     ui.progressText.textContent = ui.reviewProgress.textContent = progress;
     ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
     ui.aiReview.checked = session.ai;
+    ui.aiVoice.checked = !!session.aiVoice;
     ui.captureTitle.textContent = session.loss ? lossNames[session.loss] + ' capture' : 'Field capture';
     ui.openCamera.hidden = !!stream;
     ui.openCamera.disabled = opening || saving;
-    ui.cameraTarget.textContent = activeItem().label;
+    ui.cameraTarget.textContent = photoLabel(activeItem());
     ui.shutter.disabled = saving || encoding || !ui.preview.videoWidth || !activeItem();
     ui.closeCamera.disabled = saving || encoding;
     ui.addPhoto.disabled = opening || saving || encoding || !activeItem();
     ui.deviceCamera.disabled = ui.addPhoto.disabled;
     ui.reviewButton.disabled = opening || saving || encoding;
-    ui.subjects.replaceChildren(...subjects.map(item => {
+    const subjectButton = item => {
         const li = document.createElement('li');
         const button = document.createElement('button');
         button.type = 'button';
@@ -93,8 +113,25 @@ function render() {
         button.onclick = () => selectShot(item);
         li.append(button);
         return li;
+    };
+    const groups = session.loss === 'hail' ? hailGroups : [['Photo labels', subjects]];
+    ui.subjects.replaceChildren(...groups.map(([heading, group]) => {
+        const section = document.createElement('section');
+        const title = document.createElement('h2');
+        title.textContent = heading;
+        const list = document.createElement('ul');
+        list.append(...group.map(subjectButton));
+        section.append(title, list);
+        return section;
     }));
-    if (reviewShown) renderExceptions(photos);
+    ui.connectionStatus.textContent = navigator.onLine ? '' : 'Offline · Photos and notes save on this device.';
+    ui.voice.disabled = !SpeechRecognition && !offlineRecordingAvailable();
+    ui.voiceFallback.hidden = navigator.onLine && !!SpeechRecognition && !voiceUnavailable;
+    if (reviewShown) {
+        renderExceptions(photos);
+        renderOrganizer(photos);
+        renderPendingVoiceNotes();
+    }
 }
 
 function renderExceptions(photos) {
@@ -110,8 +147,8 @@ function renderExceptions(photos) {
         if (retaken.has(photo.id)) continue;
         const check = checks['fieldPhotoReview:' + photo.revision];
         const label = photo.guidedLabel || photo.label;
-        const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (session.ai ? check?.issue : '');
-        if (!check || check.failed) unchecked++;
+        const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (session.ai && check?.subjectId === subject ? check.issue : '');
+        if (check?.subjectId !== subject || check.failed) unchecked++;
         if (issue) exceptions.push({ photo, number, issue });
     }
     ui.exceptionCount.textContent = exceptions.length
@@ -121,7 +158,7 @@ function renderExceptions(photos) {
         const li = document.createElement('li');
         const button = document.createElement('button');
         const detail = document.createElement('small');
-        const item = items().find(candidate => candidate.id === photo.fieldCaptureShot) || lossDetail;
+        const item = subjectFor(photo.fieldCaptureShot);
         button.type = 'button';
         button.textContent = (photo.guidedLabel || photo.label || item.label) + ' · Photo ' + number;
         detail.textContent = issue;
@@ -131,8 +168,71 @@ function renderExceptions(photos) {
         return li;
     }));
     ui.reviewStatus.textContent = session.ai && unchecked
-        ? aiJobs.size ? 'Photo checks are running.' : 'Some photo checks are unavailable. Check OpenAI settings and reopen review to retry.'
+        ? !navigator.onLine ? 'AI labeling will resume when you reconnect.'
+            : aiJobs.size ? 'Photo checks are running.' : 'Some photo checks are unavailable. Check OpenAI settings and reopen review to retry.'
         : '';
+}
+
+function renderOrganizer(photos) {
+    ui.photoOrganizer.replaceChildren(...photos.map(photo => {
+        const row = document.createElement('div');
+        row.className = 'organize-photo';
+        if (photo.thumbnail) {
+            const thumbnail = document.createElement('img');
+            thumbnail.src = photo.thumbnail;
+            thumbnail.alt = '';
+            row.append(thumbnail);
+        }
+        const label = document.createElement('label');
+        label.textContent = photo.guidedLabel || photo.label;
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', 'Move ' + label.textContent);
+        const choices = items();
+        if (!choices.some(item => item.id === photo.fieldCaptureShot)) {
+            select.add(new Option(subjectFor(photo.fieldCaptureShot).label, photo.fieldCaptureShot));
+        }
+        for (const item of choices) select.add(new Option(photoLabel(item), item.id));
+        select.value = photo.fieldCaptureShot;
+        select.onchange = () => {
+            const target = subjectFor(select.value);
+            try {
+                store.moveFieldPhoto(recordId, photo.id, {
+                    fieldCaptureShot: target.id, section: target.section,
+                    label: photoLabel(target), elevationKey: target.elevationKey
+                });
+                render();
+                void checkSavedPhotos();
+            } catch (error) {
+                select.value = photo.fieldCaptureShot;
+                ui.reviewStatus.textContent = error.message;
+            }
+        };
+        label.append(select);
+        row.append(label);
+        return row;
+    }));
+}
+
+function renderPendingVoiceNotes() {
+    const notes = Object.values(store.get().observations).filter(note => note.audioPending);
+    ui.pendingVoiceNotes.replaceChildren(...notes.map(note => {
+        const row = document.createElement('p');
+        row.textContent = (note.location || 'Field note') + ' · Voice recording saved on this device';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Play';
+        button.onclick = async () => {
+            const blob = await store.readStoredAsset(note.audioKey);
+            if (!blob) return;
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
+            try { await audio.play(); }
+            catch { URL.revokeObjectURL(url); ui.reviewStatus.textContent = 'Unable to play the recording.'; }
+        };
+        row.append(' ', button);
+        return row;
+    }));
 }
 
 function stopCamera() {
@@ -200,20 +300,19 @@ async function savePhoto(file, target, canvas) {
         const qualityWarning = cameraPhotoWarning(canvas);
         if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
         const id = 'field-photo:' + crypto.randomUUID();
-        const saved = await store.recordPhoto(target.section, target.label, prepared.dataUrl, {
+        const saved = await store.recordPhoto(target.section, photoLabel(target), prepared.dataUrl, {
             id, fieldCaptureShot: target.id, elevationKey: target.elevationKey,
             qualityWarning, convertedFrom: prepared.convertedFrom,
             ...(replaces ? { fieldCaptureRetakeOf: replaces } : {})
         });
         if (!saved) throw new Error('Photo could not be saved. Try again.');
-        const savedPhoto = { ...store.get().photos[id], id };
         ui.captureStatus.textContent = '';
         if (replaces) {
             stopCamera();
             reviewShown = true;
         }
         retakeId = undefined;
-        void checkPhoto(target, savedPhoto);
+        void checkSavedPhotos();
     } catch (error) {
         ui.captureStatus.textContent = error.message;
     } finally {
@@ -222,23 +321,56 @@ async function savePhoto(file, target, canvas) {
     }
 }
 
-async function checkPhoto(item, photo, retry = false) {
-    if (!session.ai || !window.isAPIKeyConfigured() || aiJobs.has(photo.revision)) return;
+const photoSubjects = {
+    elevations: ['Window', 'Window screen', 'Door', 'Garage door', 'Siding', 'Trim', 'Gutter', 'Downspout', 'Fascia', 'Soffit', 'Soft metal'],
+    roof: ['Shingle', 'Ridge', 'Flashing', 'Vent', 'Chimney', 'Skylight', 'Valley', 'Gutter', 'Test square', 'Roof accessory'],
+    interior: ['Ceiling', 'Wall', 'Floor', 'Window', 'Door', 'Trim']
+};
+
+function refinementsFor(item) {
+    if (session.loss !== 'hail' || item === risk) return null;
+    if (item.section === 'Elevations') return photoSubjects.elevations;
+    if (item.section === 'Roof overview') return photoSubjects.roof;
+    if (item === interior) return photoSubjects.interior;
+    return null;
+}
+
+async function reviewImage(photo) {
+    const original = await store.getPhoto(photo.id);
+    if (!original) return photo.thumbnail;
+    const image = new Image();
+    image.src = original;
+    await image.decode();
+    const scale = Math.min(1, 1280 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', .9);
+}
+
+function photoContext(record, photo, item) {
+    return Object.values(record.observations).filter(note =>
+        note.photoId === photo.id || note.fieldCaptureShot === item.id ||
+        (item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label
+    ).map(note => note.details || '').filter(Boolean).join('\n').slice(-2500);
+}
+
+async function checkPhoto(item, photo, context) {
     const key = 'fieldPhotoReview:' + photo.revision;
-    const prior = store.get().notes[key];
-    if (prior && (!prior.failed || !retry)) return;
-    aiJobs.add(photo.revision);
+    const allowedSubjects = refinementsFor(item);
     try {
-        const source = photo.thumbnail || await store.getPhoto(photo.id);
-        if (!session.ai || store.get().id !== recordId) return;
+        const source = await reviewImage(photo);
+        if (!session.ai || !navigator.onLine || store.get().id !== recordId) return;
         const { mediaType, base64Data } = window.parseDataUrl(source);
         const response = await window.sendOpenAIRequest({
             apiKey: window.getAPIKey(), signal: AbortSignal.timeout(30000),
             payload: {
-                model: 'gpt-4.1', max_tokens: 120,
-                system: 'Check an inspection photo for severe blur or a clear mismatch with the expected subject. Do not infer compass direction or diagnose damage. Return JSON with issue as either "", "Photo appears blurry", or "Photo may show a different subject". Flag only clear exceptions.',
+                model: 'gpt-4.1', max_tokens: 160,
+                system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes.',
                 messages: [{ role: 'user', content: [
                     { type: 'text', text: 'Expected subject: ' + item.label },
+                    { type: 'text', text: JSON.stringify({ location: photoLabel(item), allowedSubjects, inspectorNotes: context }) },
                     { type: 'image', source: { media_type: mediaType, data: base64Data } }
                 ] }]
             }
@@ -246,26 +378,65 @@ async function checkPhoto(item, photo, retry = false) {
         if (!response.ok) throw new Error('Photo review unavailable');
         const result = await response.json();
         const output = result.output?.flatMap(item => item.content || []).find(item => item.type === 'output_text');
-        const { issue } = JSON.parse(output?.text || result.output_text);
+        const { issue, view, subject } = JSON.parse(output?.text || result.output_text);
         if (!['', 'Photo appears blurry', 'Photo may show a different subject'].includes(issue)) throw new Error('Unexpected review result');
-        if (store.get().id === recordId) store.note(key, { issue });
-    } catch {
-        if (store.get().id === recordId) {
-            try { store.note(key, { failed: true }); } catch { /* Review can be retried. */ }
+        const latest = store.get();
+        const currentPhoto = latest.photos[photo.id];
+        if (!session.ai || latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
+            currentPhoto.fieldCaptureShot !== photo.fieldCaptureShot ||
+            photoContext(latest, photo, item) !== context) return;
+        const viewLabel = view === 'Overview' && !subject ? ['Overview']
+            : ['Close-up', 'Detail'].includes(view) && allowedSubjects?.includes(subject) ? [subject, view] : [];
+        if (allowedSubjects && !issue) {
+            store.labelGuidedPhotos(recordId, [{
+                id: photo.id, revision: photo.revision, label: [photoLabel(item), ...viewLabel].join(' · ')
+            }]);
         }
-    } finally {
-        aiJobs.delete(photo.revision);
-        if (reviewShown) renderExceptions(savedPhotos());
+        store.note(key, { issue, context, subjectId: photo.fieldCaptureShot, version: 2 });
+        if (reviewShown) renderOrganizer(savedPhotos());
+    } catch {
+        if (navigator.onLine && store.get().id === recordId) {
+            try { store.note(key, { failed: true, context, subjectId: photo.fieldCaptureShot, version: 2 }); } catch { /* Review can be retried. */ }
+        }
     }
 }
 
+let checkingPhotos = false;
+let checkRequested = false;
+let retryRequested = false;
 async function checkSavedPhotos(retry = false) {
-    const photos = savedPhotos();
-    const retaken = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
-    for (const photo of photos) {
-        if (retaken.has(photo.id)) continue;
-        const item = items().find(candidate => candidate.id === photo.fieldCaptureShot) || lossDetail;
-        await checkPhoto(item, photo, retry);
+    if (!session.ai || !navigator.onLine || !window.isAPIKeyConfigured()) return;
+    checkRequested = true;
+    retryRequested ||= retry;
+    if (checkingPhotos) return;
+    checkingPhotos = true;
+    try {
+        while (checkRequested && session.ai && navigator.onLine) {
+            checkRequested = false;
+            const retryFailed = retryRequested;
+            retryRequested = false;
+            const photos = savedPhotos();
+            const retaken = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
+            for (const photo of photos) {
+                const record = store.get();
+                if (!session.ai || !navigator.onLine || record.id !== recordId) return;
+                if (retaken.has(photo.id) || record.photos[photo.id]?.revision !== photo.revision) continue;
+                const item = subjectFor(photo.fieldCaptureShot);
+                const context = photoContext(record, photo, item);
+                const prior = record.notes['fieldPhotoReview:' + photo.revision];
+                if (prior?.version === 2 && prior.subjectId === photo.fieldCaptureShot && prior.context === context && (!prior.failed || !retryFailed)) continue;
+                aiJobs.add(photo.revision);
+                try {
+                    if (reviewShown) renderExceptions(savedPhotos());
+                    await checkPhoto(item, photo, context);
+                } finally {
+                    aiJobs.delete(photo.revision);
+                }
+            }
+        }
+    } finally {
+        checkingPhotos = false;
+        if (reviewShown) renderExceptions(savedPhotos());
     }
 }
 
@@ -274,23 +445,113 @@ function showReview() {
     stopCamera();
     reviewShown = true;
     void checkSavedPhotos(true);
+    void transcribeSavedNotes();
     render();
 }
 
-function saveVoiceNote(transcript, target) {
+let recording;
+let transcribing = false;
+async function transcribeSavedNotes() {
+    if (transcribing || !session.aiVoice || !navigator.onLine || !window.isAPIKeyConfigured()) return;
+    transcribing = true;
+    try {
+        for (const note of Object.values(store.get().observations).filter(note => note.audioPending)) {
+            if (!session.aiVoice || !navigator.onLine || store.get().id !== recordId) break;
+            try {
+                const audio = await store.readStoredAsset(note.audioKey);
+                if (!audio || !session.aiVoice || !navigator.onLine || store.get().id !== recordId) continue;
+                const body = new FormData();
+                const extension = audio.type.includes('mp4') ? 'mp4' : audio.type.includes('ogg') ? 'ogg' : audio.type.includes('aac') ? 'aac' : 'webm';
+                body.set('file', audio, 'field-note.' + extension);
+                body.set('model', 'gpt-4o-mini-transcribe');
+                const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+                    method: 'POST', body, signal: AbortSignal.timeout(30000),
+                    headers: { Authorization: 'Bearer ' + window.getAPIKey() }
+                });
+                if (!response.ok) continue;
+                const { text } = await response.json();
+                const current = store.get();
+                if (typeof text === 'string' && text.trim() && current.id === recordId &&
+                    session.aiVoice && current.observations[note.id]?.audioKey === note.audioKey) {
+                    saveVoiceNote(text.trim(), subjectFor(note.fieldCaptureShot), true, note);
+                }
+            } catch { /* Keep the local recording available for another attempt. */ }
+        }
+    } finally {
+        transcribing = false;
+        if (reviewShown) renderPendingVoiceNotes();
+    }
+}
+
+async function recordOfflineVoice(target) {
+    if (recording) return;
+    const job = { released: false };
+    recording = job;
+    try {
+        const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+        job.microphone = microphone;
+        if (job.released) {
+            microphone.getTracks().forEach(track => track.stop());
+            recording = undefined;
+            return;
+        }
+        const recorder = new MediaRecorder(microphone);
+        job.recorder = recorder;
+        const chunks = [];
+        recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+        recorder.onstop = async () => {
+            clearTimeout(job.timeout);
+            microphone.getTracks().forEach(track => track.stop());
+            recording = undefined;
+            delete ui.voice.dataset.recording;
+            if (!chunks.length || job.failed) return;
+            try {
+                const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0].type });
+                await store.saveFieldRecording(recordId, {
+                    section: target.section, location: target.label, elevationKey: target.elevationKey,
+                    fieldCaptureShot: target.id, details: '', dictated: true
+                }, audio);
+                ui.voiceStatus.textContent = 'Voice recording saved on this device.';
+                if (reviewShown) renderPendingVoiceNotes();
+                void transcribeSavedNotes();
+            } catch (error) { ui.voiceStatus.textContent = error.message; }
+        };
+        recorder.onerror = () => {
+            job.failed = true;
+            ui.voiceStatus.textContent = 'Could not record audio. You can enter a note below.';
+            ui.voiceFallback.hidden = false;
+        };
+        recorder.start();
+        job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
+        ui.voice.dataset.recording = '';
+        ui.voiceStatus.textContent = 'Recording on this device…';
+    } catch {
+        job.microphone?.getTracks().forEach(track => track.stop());
+        recording = undefined;
+        ui.voiceStatus.textContent = 'Could not record audio. You can enter a note below.';
+        ui.voiceFallback.hidden = false;
+    }
+}
+
+function saveVoiceNote(transcript, target, dictated = true, recordedNote) {
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
-    const slope = /\b(north|east|south|west)\s+slope\b/i.exec(transcript)?.[1].toLowerCase();
+    const slope = /\b(north|east|south|west|front|right|rear|left)\s+slope\b/i.exec(transcript)?.[1].toLowerCase();
+    const elevation = /\b(front|right|rear|left)\s+elevation\b/i.exec(transcript)?.[1].toLowerCase();
     const hitCount = /\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s+hits?\s+per\s+(?:test\s+)?square\b/i.exec(transcript)?.[1];
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
     const hitsPerSquare = hitCount ? (/^\d+$/.test(hitCount) ? Number(hitCount) : words.indexOf(hitCount.toLowerCase())) : undefined;
-    const item = slopes.find(candidate => candidate.id === slope) || target;
+    const item = hailSlopes.find(candidate => candidate.id === slope + '-slope') ||
+        slopes.find(candidate => candidate.id === slope) ||
+        elevations.find(candidate => candidate.id === elevation) || target;
     store.saveObservation({
+        ...(recordedNote ? { ...recordedNote, audioPending: false } : {}),
         section: item?.section || 'Miscellaneous',
         location: item?.label || '',
         details: transcript,
-        dictated: true,
+        dictated, fieldCaptureShot: item?.id, elevationKey: item?.elevationKey,
         ...(hitsPerSquare === undefined ? {} : { hitsPerSquare })
     }, { clearDraft: false });
+    void checkSavedPhotos();
 }
 
 function openingLoss(transcript) {
@@ -335,6 +596,8 @@ function saveOpeningNote(transcript, dictated = true) {
 }
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const offlineRecordingAvailable = () => !!(window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
+let voiceUnavailable = false;
 function startVoice(button, status, save, onUnavailable) {
     if (recognition || !SpeechRecognition) return;
     const speech = new SpeechRecognition();
@@ -377,6 +640,11 @@ function startVoice(button, status, save, onUnavailable) {
 }
 
 function stopVoice() {
+    if (recording) {
+        recording.released = true;
+        if (recording.recorder?.state === 'recording') recording.recorder.stop();
+        return;
+    }
     if (!recognition || releaseRequested) return;
     releaseRequested = true;
     try { recognition.stop(); } catch { /* Startup may still be pending. */ }
@@ -389,8 +657,12 @@ function bindDictation(button, status, save, onUnavailable) {
         onUnavailable?.();
     }
     const start = () => {
-        if (recognition) return;
+        if (recognition || recording) return;
         countTap();
+        if (button === ui.voice && (!navigator.onLine || !SpeechRecognition) && offlineRecordingAvailable()) {
+            void recordOfflineVoice(activeItem());
+            return;
+        }
         startVoice(button, status, save(), onUnavailable);
     };
     button.onpointerdown = event => {
@@ -418,13 +690,27 @@ const showOpeningFallback = () => {
     if (!ui.openingText.value) ui.openingText.value = session.openingDraft || '';
 };
 bindDictation(ui.openingVoice, ui.openingStatus, () => saveOpeningNote, showOpeningFallback);
+if (!navigator.onLine) showOpeningFallback();
 bindDictation(ui.voice, ui.voiceStatus, () => {
     const target = activeItem();
     return transcript => {
         saveVoiceNote(transcript, target);
         ui.voiceStatus.textContent = 'Voice note saved.';
     };
+}, () => {
+    voiceUnavailable = true;
+    ui.voiceFallback.hidden = false;
 });
+ui.voiceFallback.onsubmit = event => {
+    event.preventDefault();
+    const note = ui.voiceText.value.trim();
+    if (!note) return;
+    try {
+        saveVoiceNote(note, activeItem(), false);
+        ui.voiceText.value = '';
+        ui.voiceStatus.textContent = 'Note saved on this device.';
+    } catch (error) { ui.voiceStatus.textContent = error.message; }
+};
 ui.openingFallback.onsubmit = event => {
     event.preventDefault();
     const transcript = ui.openingText.value.trim();
@@ -436,6 +722,13 @@ ui.aiReview.onchange = () => {
     session.ai = ui.aiReview.checked;
     persist();
     void checkSavedPhotos(true);
+    void transcribeSavedNotes();
+    render();
+};
+ui.aiVoice.onchange = () => {
+    session.aiVoice = ui.aiVoice.checked;
+    persist();
+    void transcribeSavedNotes();
     render();
 };
 ui.preview.onloadeddata = () => { ui.shutter.disabled = saving || encoding || !activeItem(); };
@@ -486,5 +779,19 @@ window.addEventListener('pagehide', () => {
 if (session.loss && (!session.active || session.active === lossDetail.id) && !savedPhotos().length) {
     session.active = risk.id;
 }
+window.addEventListener('online', () => {
+    render();
+    void checkSavedPhotos(true);
+    void transcribeSavedNotes();
+});
+window.addEventListener('offline', () => {
+    if (!session.loss) showOpeningFallback();
+    render();
+});
+window.addEventListener('pageshow', () => {
+    void checkSavedPhotos();
+    void transcribeSavedNotes();
+});
 render();
-void checkSavedPhotos(reviewShown);
+void checkSavedPhotos(true);
+void transcribeSavedNotes();

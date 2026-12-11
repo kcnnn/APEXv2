@@ -1,4 +1,5 @@
 const imagePattern=/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+const audioPattern=/^data:audio\/(mp4|aac|webm|ogg|wav|mpeg|x-m4a)(?:;codecs=[A-Za-z0-9.,-]+)?;base64,[A-Za-z0-9+/]+={0,2}$/i;
 const object=value=>value && typeof value==='object' && !Array.isArray(value);
 function checkTree(value,depth=0) {
     if(depth>40) throw new Error('Backup nesting is invalid.');
@@ -9,6 +10,18 @@ function checkTree(value,depth=0) {
 }
 function photosIn(record) {
     return [...Object.values(record.photos),...Object.values(record.deletedItems || {}).filter(e=>e.kind==='photos').map(e=>e.item)];
+}
+function observationsIn(record) {
+    return [...Object.values(record.observations), ...Object.values(record.deletedItems || {})
+        .filter(entry => entry.kind === 'observations').map(entry => entry.item)];
+}
+function audioDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('A voice recording could not be read.'));
+        reader.readAsDataURL(blob);
+    });
 }
 async function hash(value) {return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))].map(b=>b.toString(16).padStart(2,'0')).join('');}
 export function validateBackup(bundle) {
@@ -25,10 +38,11 @@ export function validateBackup(bundle) {
         if(photo.originalKey && (typeof photo.originalKey!=='string' || !Object.hasOwn(bundle.assets,photo.originalKey))) throw new Error('An original photo is missing from this backup.');
         if(photo.elevationKey && !['front','right','rear','left'].includes(photo.elevationKey)) throw new Error('Invalid photo elevation.');
     }
-    const notes=[...Object.values(r.observations),...Object.values(r.deletedItems || {}).filter(e=>e.kind==='observations').map(e=>e.item),...(r.notes.fieldDraft?[r.notes.fieldDraft]:[])];
+    const notes=[...observationsIn(r),...(r.notes.fieldDraft?[r.notes.fieldDraft]:[])];
     for(const note of notes) {
         if(!object(note) || typeof note.section!=='string') throw new Error('An observation is invalid.');
         for(const key of ['id','location','details','component','condition','severity','unit','updatedAt','photoId']) if(note[key]!=null && typeof note[key]!=='string') throw new Error(`Observation ${key} is invalid.`);
+        if(note.audioKey && (typeof note.audioKey !== 'string' || !Object.hasOwn(bundle.assets, note.audioKey))) throw new Error('A voice recording is missing from this backup.');
         if(note.damageTypes && (!Array.isArray(note.damageTypes) || note.damageTypes.some(s=>typeof s!=='string'))) throw new Error('Damage selections are invalid.');
         if(note.aiReview && (typeof note.aiReview.status!=='string' || typeof note.aiReview.summary!=='string' || !Array.isArray(note.aiReview.checks) || note.aiReview.checks.some(s=>typeof s!=='string'))) throw new Error('Photo review is invalid.');
         for(const e of [note.equipmentResearch,note.accessoryResearch].filter(Boolean)) {
@@ -45,6 +59,13 @@ export async function createBackup() {
         const data=await InspectionStore.readStoredAsset(photo.originalKey);
         if(typeof data!=='string' || !imagePattern.test(data)) throw new Error(`Original unavailable for “${photo.label}”. Re-upload it before making a full backup.`);
         assets[photo.originalKey]={data,sha256:await hash(data)};
+    }
+    for (const note of observationsIn(record)) if (note.audioKey && !Object.hasOwn(assets, note.audioKey)) {
+        const blob = await InspectionStore.readStoredAsset(note.audioKey);
+        if (!(blob instanceof Blob)) throw new Error('A voice recording is unavailable on this device.');
+        const data = await audioDataUrl(blob);
+        if (!audioPattern.test(data)) throw new Error('A voice recording uses an unsupported format.');
+        assets[note.audioKey] = { data, sha256: await hash(data) };
     }
     if(snapshot!==JSON.stringify(InspectionStore.get())) throw new Error('The inspection changed during backup. Finish editing and try again.');
     // Recovery archives belong to this device; do not export a dangling reference.
@@ -65,13 +86,28 @@ export async function restoreBackup(bundle) {
         }
         photo.originalKey=mapping.get(oldKey);photo.storageStatus='saved';
     }
+    const audioMapping = new Map();
+    for (const note of observationsIn(record)) if (note.audioKey) {
+        const oldKey = note.audioKey;
+        if (!audioMapping.has(oldKey)) {
+            const asset = bundle.assets[oldKey];
+            if (!object(asset) || typeof asset.data !== 'string' || !audioPattern.test(asset.data) ||
+                typeof asset.sha256 !== 'string' || await hash(asset.data) !== asset.sha256) {
+                throw new Error('Voice recording integrity check failed. The current inspection was not changed.');
+            }
+            const key = newId + ':field-audio:' + crypto.randomUUID();
+            audioMapping.set(oldKey, key);
+            assets.push([key, await (await fetch(asset.data)).blob()]);
+        }
+        note.audioKey = audioMapping.get(oldKey);
+    }
     record.id=newId;delete record.restoreRecoveryKey;
     await InspectionStore.activateRestoredRecord(record,assets,expected);
 }
 export function mountBackupControls() {
     const host=document.querySelector('.review-actions') || document.querySelector('.field-header .field-actions');if(!host) return;
     const panel=document.createElement('details');panel.className='field-backup-controls review-manage';
-    panel.innerHTML='<summary>Backup / restore inspection</summary><p>A private backup includes notes, accepted research, original photos and deleted items. Keep it somewhere secure. Older thumbnail-only photos stay thumbnail-only.</p><button type="button" data-backup>Download full backup</button> <button type="button" data-import>Restore backup…</button> <button type="button" data-undo-restore>Return to previous inspection</button><input type="file" accept=".json,application/json" hidden><p role="status"></p>';
+    panel.innerHTML='<summary>Backup / restore inspection</summary><p>A private backup includes notes, accepted research, original photos, voice recordings and deleted items. Keep it somewhere secure. Older thumbnail-only photos stay thumbnail-only.</p><button type="button" data-backup>Download full backup</button> <button type="button" data-import>Restore backup…</button> <button type="button" data-undo-restore>Return to previous inspection</button><input type="file" accept=".json,application/json" hidden><p role="status"></p>';
     host.after(panel);const status=panel.querySelector('[role=status]'),input=panel.querySelector('input');
     const buttons=[...panel.querySelectorAll('button')];let busy=false;
     const sync=()=>{panel.querySelector('[data-undo-restore]').hidden=!InspectionStore.get().restoreRecoveryKey;};sync();window.addEventListener('inspection-record-changed',sync);

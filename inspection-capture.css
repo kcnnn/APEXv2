@@ -52,3 +52,16 @@ p:empty { display: none; }
 .example { color: #4d5155; }
 #openingVoice { min-height: 54px; font-weight: 700; }
 #openingTranscript { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#subjects {
+    display: grid;
+    gap: .65rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+#subjects h2 { margin: .8rem 0 .4rem; }
+#subjects ul { margin: 0; }
+#connectionStatus { color: #4d5155; }
+.organize-photo { display:flex; align-items:center; gap:.65rem; margin:.6rem 0; }
+.organize-photo img { width:64px; height:48px; object-fit:cover; }
+.organize-photo label { min-width:0; }
+.organize-photo select { display:block; width:100%; min-height:44px; font:inherit; }

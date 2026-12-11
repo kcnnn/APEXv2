@@ -216,12 +216,39 @@ window.InspectionStore = {
         for (const { id, revision, label: proposedLabel } of labels) {
             const label = normalizeGuidedPhotoLabel(proposedLabel);
             const photo = record.photos[id];
-            if (id.startsWith('guided-photo:') && photo?.revision === revision && !photo.guidedLabelEdited && photo.guidedLabel !== label) {
+            if ((id.startsWith('guided-photo:') || photo?.fieldCaptureShot) && photo?.revision === revision && !photo.guidedLabelEdited && photo.guidedLabel !== label) {
                 photo.guidedLabel = label;
                 changed = true;
             }
         }
         if (changed) writeInspectionRecord(record);
+    },
+    moveFieldPhoto(recordId, id, target) {
+        const record = readInspectionRecord();
+        const photo = record.photos[id];
+        if (record.id !== recordId || !photo?.fieldCaptureShot) throw new Error('This photo is no longer available.');
+        Object.assign(photo, target);
+        delete photo.guidedLabel;
+        delete photo.guidedLabelEdited;
+        writeInspectionRecord(record);
+    },
+    async saveFieldRecording(recordId, observation, audio) {
+        const id = inspectionId();
+        const audioKey = recordId + ':field-audio:' + id;
+        const save = (async () => {
+            await originalTransaction(audioKey, audio);
+            const record = readInspectionRecord();
+            if (record.id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
+            record.observations[id] = {
+                ...observation, id, audioKey, audioPending: true, source: 'Inspector note',
+                updatedAt: new Date().toISOString()
+            };
+            writeInspectionRecord(record);
+            return id;
+        })();
+        pendingInspectionSaves.add(save);
+        try { return await save; }
+        finally { pendingInspectionSaves.delete(save); }
     },
     async getPhoto(id) {
         const photo = readInspectionRecord().photos[id];

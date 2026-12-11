@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=2">
+    <link rel="stylesheet" href="inspection-capture.css?v=3">
 </head>
 <body>
     <main>
@@ -32,6 +32,7 @@
                 <button id="reviewButton" type="button">Review</button>
             </div>
             <p><strong id="progressText" aria-live="polite"></strong></p>
+            <p id="connectionStatus" role="status"></p>
             <button id="openCamera" class="primary" type="button">Open camera</button>
             <div id="cameraPanel" hidden>
                 <video id="preview" autoplay muted playsinline aria-label="Camera preview"></video>
@@ -40,14 +41,18 @@
                 <button id="closeCamera" type="button">Close camera</button>
             </div>
             <p id="captureStatus" role="status"></p>
-            <h2>Photo labels</h2>
-            <ul id="subjects" aria-label="Photo labels"></ul>
+            <div id="subjects" aria-label="Photo locations"></div>
             <div class="capture-controls">
                 <button id="voice" type="button">Hold to talk</button>
                 <button id="deviceCamera" type="button" hidden>Device camera</button>
                 <button id="addPhoto" type="button">Add photo</button>
             </div>
             <p id="voiceStatus" role="status"></p>
+            <form id="voiceFallback" hidden>
+                <label for="voiceText">Field note</label>
+                <textarea id="voiceText" rows="2" required></textarea>
+                <button type="submit">Save note</button>
+            </form>
             <input id="nativePhoto" type="file" accept="image/*" capture="environment" hidden>
             <input id="filePhoto" type="file" accept="image/*,.heic,.heif" hidden>
         </section>
@@ -61,16 +66,23 @@
             <h2 id="exceptionCount" aria-live="polite"></h2>
             <ul id="exceptions"></ul>
             <p id="reviewStatus" role="status"></p>
+            <details>
+                <summary>Organize photos</summary>
+                <div id="photoOrganizer"></div>
+            </details>
+            <div id="pendingVoiceNotes"></div>
             <a href="inspection-review.html">Open inspection record</a>
         </section>
         <details id="settings">
             <summary>Background review settings</summary>
-            <label><input id="aiReview" type="checkbox"> Send field photos to OpenAI to check their labels and quality</label>
+            <label><input id="aiReview" type="checkbox"> Use OpenAI to label and check field photos</label>
+            <label><input id="aiVoice" type="checkbox"> Use OpenAI to transcribe queued voice recordings</label>
             <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
+            <p id="offlineStatus" role="status"></p>
         </details>
     </main>
-    <script src="inspection-store.js?v=4"></script>
+    <script src="inspection-store.js?v=5"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=3"></script>
-</body>
+    <script type="module" src="inspection-capture.js?v=4"></script>
+<script type="module" src="apex-offline-register.js"></script></body>
 </html>
