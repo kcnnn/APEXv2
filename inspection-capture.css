@@ -18,7 +18,7 @@ a { color: #8f1622; }
 .brand span { color: #a71320; }
 h1 { font-size: clamp(1.5rem, 5vw, 2.25rem); }
 h2 { font-size: 1.2rem; }
-button, select {
+button, textarea {
     min-height: 44px;
     padding: .55rem .85rem;
     border: 1px solid #b7b7b3;
@@ -29,8 +29,8 @@ button, select {
 }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
-.primary, .shutter, #voice[data-recording] { background: #a71320; color: white; border-color: #a71320; }
-form { display: grid; gap: .75rem; }
+.primary, .shutter, #voice[data-recording], #openingVoice[data-recording] { background: #a71320; color: white; border-color: #a71320; }
+form:not([hidden]) { display: grid; gap: .75rem; }
 progress { width: 100%; height: .75rem; display: block; margin: .45rem 0 1rem; }
 ol, ul { list-style: none; padding: 0; display: grid; gap: .4rem; }
 ol button, ul button { width: 100%; text-align: left; }
@@ -43,9 +43,13 @@ video { display: block; width: 100%; max-height: 35vh; background: #111; }
 #closeCamera { color: #232528; }
 .capture-controls { position: sticky; bottom: 0; background: #f7f7f5; padding: .5rem 0; }
 .capture-controls button { flex: 1; }
-#voice { touch-action: none; user-select: none; }
+#voice, #openingVoice { touch-action: none; user-select: none; }
 details { margin-top: 1.5rem; }
 details :is(label, a) { display: block; margin: .65rem 0; }
 p:empty { display: none; }
 #exceptions button { display: grid; gap: .2rem; }
 #exceptions small { color: #4d5155; }
+
+.example { color: #4d5155; }
+#openingVoice { min-height: 54px; font-weight: 700; }
+#openingTranscript { white-space: pre-wrap; overflow-wrap: anywhere; }

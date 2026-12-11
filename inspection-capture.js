@@ -22,6 +22,7 @@ const plans = {
     other: [...elevations, collateral, ceilings]
 };
 
+const lossNames = { hail: 'Hail', wind: 'Wind', water: 'Water', other: 'Other' };
 const session = initial.notes.fieldCapture || { loss: '', active: '', taps: 0, ai: false };
 const aiJobs = new Set();
 const reviewRequested = new URLSearchParams(location.search).has('review');
@@ -71,7 +72,7 @@ function render() {
     ui.progressBar.value = captured;
     ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
     ui.aiReview.checked = session.ai;
-    ui.captureTitle.textContent = plan.length ? ui.lossType.selectedOptions[0].textContent + ' capture' : 'Field capture';
+    ui.captureTitle.textContent = plan.length ? lossNames[session.loss] + ' capture' : 'Field capture';
     ui.nextShot.textContent = activeItem() ? 'Next shot · ' + activeItem().label : 'Checklist captured';
     ui.cameraTarget.textContent = activeItem()?.label || '';
     ui.shutter.disabled = saving || encoding || !ui.preview.videoWidth || !activeItem();
@@ -296,10 +297,51 @@ function saveVoiceNote(transcript, target) {
     }, { clearDraft: false });
 }
 
+function openingLoss(transcript) {
+    const matches = new Set();
+    const patterns = /\b(hail(?:storm)?|wind(?:storm)?|water|flood(?:ing)?|leak(?:ing)?|burst pipe|fire|smoke|theft|vandalism|other loss)\b/gi;
+    for (const match of transcript.matchAll(patterns)) {
+        const clause = transcript.slice(0, match.index).split(/[,.!?;]|\b(?:but|however|and)\b/i).at(-1);
+        if (/\b(?:no|not|without|ruled out|denies)\b/i.test(clause)) continue;
+        if (/^hail/i.test(match[0])) matches.add('hail');
+        else if (/^wind/i.test(match[0])) matches.add('wind');
+        else if (/^(?:water|flood|leak|burst)/i.test(match[0])) matches.add('water');
+        else matches.add('other');
+    }
+    return matches.size === 1 ? [...matches][0] : '';
+}
+
+function saveOpeningNote(transcript, dictated = true) {
+    const loss = openingLoss(transcript);
+    const previous = dictated ? session.openingDraft : '';
+    const details = previous ? previous + '\n' + transcript : transcript;
+    if (!loss) {
+        session.openingDraft = details;
+        persist();
+        ui.openingTranscript.textContent = details;
+        ui.openingStatus.textContent = dictated
+            ? 'Opening note saved. Say the primary loss type, for example, “The reported loss is hail.”'
+            : 'Opening note saved. Add the primary loss type to the note.';
+        return;
+    }
+    if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
+    store.saveObservation({
+        id: 'field-capture-opening', section: 'Miscellaneous', location: 'Inspection opening',
+        details, dictated, reportedLossType: lossNames[loss]
+    }, { clearDraft: false });
+    session.loss = loss;
+    delete session.openingDraft;
+    const photos = photosFor();
+    session.active = items().find(item => !photos.has(item.id))?.id || '';
+    persist();
+    render();
+    ui.captureTitle.setAttribute('tabindex', '-1');
+    ui.captureTitle.focus();
+}
+
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-function startVoice() {
+function startVoice(button, status, save, onUnavailable) {
     if (recognition || !SpeechRecognition) return;
-    const target = activeItem();
     const speech = new SpeechRecognition();
     recognition = speech;
     releaseRequested = false;
@@ -308,8 +350,8 @@ function startVoice() {
     speech.continuous = true;
     let transcript = '';
     speech.onstart = () => {
-        ui.voice.dataset.recording = '';
-        ui.voiceStatus.textContent = 'Listening…';
+        button.dataset.recording = '';
+        status.textContent = 'Listening…';
         if (releaseRequested) speech.stop();
     };
     speech.onresult = event => {
@@ -317,41 +359,84 @@ function startVoice() {
             if (event.results[i].isFinal) transcript += ' ' + event.results[i][0].transcript;
         }
     };
-    speech.onerror = () => { speechError = 'Voice note unavailable. Check microphone permission and try again.'; };
+    speech.onerror = event => {
+        if (event.error === 'no-speech') return;
+        speechError = 'Dictation unavailable. Check microphone permission and try again.';
+        onUnavailable?.();
+    };
     speech.onend = () => {
         recognition = undefined;
-        delete ui.voice.dataset.recording;
-        ui.voiceStatus.textContent = speechError || 'No speech recorded.';
+        delete button.dataset.recording;
+        status.textContent = speechError || 'No speech recorded. Hold the button while speaking.';
         if (transcript.trim()) {
-            try {
-                saveVoiceNote(transcript.trim(), target);
-                ui.voiceStatus.textContent = 'Voice note saved.';
-            } catch (error) { ui.voiceStatus.textContent = error.message; }
+            try { save(transcript.trim()); }
+            catch (error) { status.textContent = error.message; }
         }
     };
     try { speech.start(); }
     catch {
         recognition = undefined;
-        ui.voiceStatus.textContent = 'Unable to start dictation.';
+        status.textContent = 'Unable to start dictation.';
+        onUnavailable?.();
     }
 }
 
 function stopVoice() {
     if (!recognition || releaseRequested) return;
     releaseRequested = true;
-    try { recognition?.stop(); } catch { /* Startup may still be pending. */ }
+    try { recognition.stop(); } catch { /* Startup may still be pending. */ }
+}
+
+function bindDictation(button, status, save, onUnavailable) {
+    button.disabled = !SpeechRecognition;
+    if (!SpeechRecognition) {
+        status.textContent = 'Dictation is unavailable in this browser.';
+        onUnavailable?.();
+    }
+    const start = () => {
+        if (recognition) return;
+        countTap();
+        startVoice(button, status, save(), onUnavailable);
+    };
+    button.onpointerdown = event => {
+        if (event.button !== 0) return;
+        button.setPointerCapture(event.pointerId);
+        start();
+    };
+    button.onpointerup = button.onpointercancel = button.onlostpointercapture = stopVoice;
+    button.onkeydown = event => {
+        if (event.key !== ' ' && event.key !== 'Enter') return;
+        event.preventDefault();
+        if (!event.repeat) start();
+    };
+    button.onkeyup = event => {
+        if (event.key !== ' ' && event.key !== 'Enter') return;
+        event.preventDefault();
+        stopVoice();
+    };
 }
 
 if (!activeItem()) session.active = items().find(item => !photosFor().has(item.id))?.id || '';
 ui.claimAddress.textContent = initial.property?.address || '';
-ui.lossType.value = session.loss;
-ui.lossForm.onsubmit = event => {
+ui.openingTranscript.textContent = session.openingDraft || '';
+const showOpeningFallback = () => {
+    ui.openingFallback.hidden = false;
+    if (!ui.openingText.value) ui.openingText.value = session.openingDraft || '';
+};
+bindDictation(ui.openingVoice, ui.openingStatus, () => saveOpeningNote, showOpeningFallback);
+bindDictation(ui.voice, ui.voiceStatus, () => {
+    const target = activeItem();
+    return transcript => {
+        saveVoiceNote(transcript, target);
+        ui.voiceStatus.textContent = 'Voice note saved.';
+    };
+});
+ui.openingFallback.onsubmit = event => {
     event.preventDefault();
-    if (!plans[ui.lossType.value]) return;
-    session.loss = ui.lossType.value;
-    session.active = items().find(item => !photosFor().has(item.id))?.id || '';
-    persist();
-    render();
+    const transcript = ui.openingText.value.trim();
+    if (!transcript) return;
+    try { saveOpeningNote(transcript, false); }
+    catch (error) { ui.openingStatus.textContent = error.message; }
 };
 ui.aiReview.onchange = () => {
     session.ai = ui.aiReview.checked;
@@ -393,33 +478,9 @@ ui.backButton.onclick = () => {
     reviewShown = false;
     render();
 };
-ui.voice.disabled = !SpeechRecognition;
-if (!SpeechRecognition) ui.voiceStatus.textContent = 'Voice notes are unavailable in this browser.';
-ui.voice.onpointerdown = event => {
-    if (event.button !== 0) return;
-    countTap();
-    ui.voice.setPointerCapture(event.pointerId);
-    startVoice();
-};
-ui.voice.onpointerup = ui.voice.onpointercancel = ui.voice.onlostpointercapture = stopVoice;
-ui.voice.onkeydown = event => {
-    if (event.key === ' ' || event.key === 'Enter') {
-        event.preventDefault();
-        if (!event.repeat) {
-            countTap();
-            startVoice();
-        }
-    }
-};
-ui.voice.onkeyup = event => {
-    if (event.key === ' ' || event.key === 'Enter') {
-        event.preventDefault();
-        stopVoice();
-    }
-};
 document.addEventListener('click', event => {
-    const control = event.target.closest('button, select, input:not([type="file"]), summary, a');
-    if (control && control !== ui.shutter && control !== ui.voice && event.isTrusted) countTap();
+    const control = event.target.closest('button, input:not([type="file"]), summary, a');
+    if (control && control !== ui.shutter && control !== ui.voice && control !== ui.openingVoice && event.isTrusted) countTap();
 }, true);
 window.addEventListener('pagehide', () => {
     stopCamera();

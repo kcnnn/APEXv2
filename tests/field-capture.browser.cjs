@@ -12,11 +12,12 @@ const { chromium } = require('playwright');
         page.on('pageerror', error => errors.push(error.message));
         await page.addInitScript(() => {
             localStorage.setItem('chatgpt_api_key', 'sk-test');
+            window.mockTranscript = 'I’m here to look at the roof.';
             window.SpeechRecognition = class {
                 start() { this.onstart(); }
                 stop() {
                     this.onresult({ resultIndex: 0, results: [
-                        Object.assign([{ transcript: 'North slope, eight hits per square' }], { isFinal: true })
+                        Object.assign([{ transcript: window.mockTranscript }], { isFinal: true })
                     ] });
                     this.onend();
                 }
@@ -30,8 +31,22 @@ const { chromium } = require('playwright');
         });
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
         await page.goto(url);
-        await page.locator('#lossType').selectOption('hail');
-        await page.getByRole('button', { name: 'Open checklist' }).click();
+        assert.equal(await page.getByRole('combobox').count(), 0);
+        const dictate = async name => {
+            await page.getByRole('button', { name }).focus();
+            await page.keyboard.down('Space');
+            await page.keyboard.up('Space');
+        };
+        await dictate('Hold to dictate');
+        await page.getByText(/Opening note saved. Say the primary loss type/).waitFor();
+        await page.reload();
+        await page.getByText('I’m here to look at the roof.').waitFor();
+        await page.evaluate(() => { window.mockTranscript = 'The reported loss is hail, not wind.'; });
+        await dictate('Hold to dictate');
+        await page.getByRole('heading', { name: 'Hail capture' }).waitFor();
+        const opening = await page.evaluate(() => InspectionStore.get().observations['field-capture-opening']);
+        assert.equal(opening.reportedLossType, 'Hail');
+        assert.equal(opening.details, 'I’m here to look at the roof.\nThe reported loss is hail, not wind.');
         await page.locator('#progressText').getByText('0 of 12 captured').waitFor();
         await page.getByRole('button', { name: 'Front elevation' }).click();
         const shutter = page.getByRole('button', { name: 'Take photo' });
@@ -40,14 +55,12 @@ const { chromium } = require('playwright');
         await page.locator('#cameraTarget').getByText('Right elevation').waitFor();
         await shutter.click();
         await page.locator('#progressText').getByText('2 of 12 captured').waitFor();
-        assert.equal(await page.evaluate(() => InspectionStore.get().notes.fieldCapture.taps), 2);
+        assert.equal(await page.evaluate(() => InspectionStore.get().notes.fieldCapture.taps), 3);
         assert.equal(aiChecks, 0);
-        const voice = page.getByRole('button', { name: 'Hold to talk' });
-        await voice.focus();
-        await page.keyboard.down('Space');
-        await page.keyboard.up('Space');
+        await page.evaluate(() => { window.mockTranscript = 'North slope, eight hits per square'; });
+        await dictate('Hold to talk');
         await page.getByText('Voice note saved.').waitFor();
-        const [note] = await page.evaluate(() => Object.values(InspectionStore.get().observations));
+        const note = await page.evaluate(() => Object.values(InspectionStore.get().observations).find(note => note.hitsPerSquare === 8));
         assert.equal(note.location, 'North slope');
         assert.equal(note.hitsPerSquare, 8);
         await page.getByText('Background review settings').click();
