@@ -1,5 +1,6 @@
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
+import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
 import { gableAssumption } from './inspection-roof-form.js';
 import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js';
 
@@ -54,6 +55,9 @@ let voiceButton;
 let speechStopTimer;
 let fileTarget;
 let retakeId;
+let activeFollowup;
+let lastFieldNoteId;
+const photoCheckVersion = 3;
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
     : [risk, lossDetail, ...(subjectsByLoss[session.loss] || [])];
@@ -84,7 +88,7 @@ function renderCamera() {
     ui.shutterActions.hidden = !stream;
     ui.openCamera.hidden = !!stream;
     ui.openCamera.disabled = opening || saving;
-    ui.cameraTarget.textContent = photoLabel(activeItem());
+    ui.cameraTarget.textContent = activeFollowup?.text || photoLabel(activeItem());
     ui.shutter.disabled = saving || encoding || !ui.preview.videoWidth;
     ui.closeCamera.disabled = saving || encoding;
     ui.addPhoto.disabled = opening || saving || encoding;
@@ -144,10 +148,83 @@ function render() {
     ui.connectionStatus.textContent = navigator.onLine ? '' : 'Offline · Photos and notes save on this device.';
     ui.voice.disabled = ui.voice.hasAttribute('data-finishing') || (!SpeechRecognition && !offlineRecordingAvailable());
 
+    renderFieldEvidence();
     if (reviewShown) {
         renderExceptions(photos);
         renderOrganizer(photos);
         renderPendingVoiceNotes();
+    }
+}
+
+function damageTargets(context) {
+    return [...new Set(context.split('\n').map(note =>
+        mechanicalDamageFromNotes(note) || dictatedDent(note)
+    ).filter(Boolean))];
+}
+
+function notesMentionDownspout(note) {
+    return [...note.matchAll(/\bdown[ -]?spouts?\b/gi)].some(match =>
+        !/\b(?:no|without|no visible|could not see|did not see)\s+(?:any\s+)?$/i.test(note.slice(0, match.index)) &&
+        !/^\s+(?:is|are)\s+(?:absent|missing|not present)\b/i.test(note.slice(match.index + match[0].length))
+    );
+}
+
+function fieldFollowups(item, record, photos) {
+    const context = photoContext(record, {}, item);
+    const candidates = photos.filter(photo => photo.fieldCaptureShot === item.id);
+    const replaced = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
+    const usable = candidates.filter(photo => !replaced.has(photo.id));
+    const checks = usable.map(photo => record.notes['fieldPhotoReview:' + photo.revision])
+        .filter(check => check?.version === photoCheckVersion && check.subjectId === item.id && !check.failed);
+    const awaitingReview = (kind, target) => usable.some(photo => {
+        if (photo.fieldCaptureTask !== kind || (target && photo.fieldCaptureDamage !== target) || photo.qualityWarning) return false;
+        const check = record.notes['fieldPhotoReview:' + photo.revision];
+        return !record.notes.fieldCapture?.ai || check?.version !== photoCheckVersion ||
+            check.subjectId !== item.id || check.failed;
+    });
+    const tasks = damageTargets(context).filter(target =>
+        !checks.some(check => check.documentedDamage?.includes(target)) && !awaitingReview('damage', target)
+    ).map(target => ({ item, kind: 'damage', target, text: `Take a close-up of the ${target}.` }));
+    const downspoutVisible = checks.some(check => check.downspoutVisible);
+    const measured = checks.some(check => Number.isFinite(check.downspoutSizeInches));
+    if (item.elevationKey && !measured && !awaitingReview('measurement') && (downspoutVisible || notesMentionDownspout(context))) {
+        tasks.push({ item, kind: 'measurement', text: 'Photograph the downspout with a readable tape measure.' });
+    }
+    return tasks;
+}
+
+function renderFieldEvidence() {
+    const record = store.get();
+    const item = activeItem();
+    const notes = Object.values(record.observations).filter(note => note.details &&
+        (note.id === lastFieldNoteId || note.fieldCaptureShot === item.id || (!note.fieldCaptureShot &&
+            ((item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label))));
+    ui.savedFieldNotes.replaceChildren(...notes.map(note => {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = note.details;
+        return paragraph;
+    }));
+    ui.fieldNotes.hidden = !notes.length;
+    const photos = savedPhotos();
+    const renderTasks = (container, tasks) => {
+        container.hidden = !tasks.length;
+        container.querySelector('ul').replaceChildren(...tasks.map(task => {
+            const li = document.createElement('li');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = container === ui.reviewFollowups ? task.item.label + ' · ' + task.text : task.text;
+            button.disabled = opening || saving || encoding;
+            button.onclick = () => selectShot(task.item, undefined, task);
+            li.append(button);
+            return li;
+        }));
+    };
+    const tasks = item === risk ? [] : fieldFollowups(item, record, photos).filter(task =>
+        !(stream && activeFollowup?.text === task.text));
+    renderTasks(ui.fieldFollowups, tasks);
+    if (reviewShown) {
+        renderTasks(ui.reviewFollowups, items().filter(item => item !== risk)
+            .flatMap(subject => fieldFollowups(subject, record, photos)));
     }
 }
 
@@ -257,14 +334,17 @@ function renderPendingVoiceNotes() {
 function stopCamera() {
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
+    activeFollowup = undefined;
     ui.preview.srcObject = null;
     renderCamera();
 }
 
-async function selectShot(item, photoId) {
+async function selectShot(item, photoId, followup) {
     if (opening || saving || encoding) return;
     reviewShown = false;
     retakeId = photoId;
+    activeFollowup = followup;
+    if (session.active !== item.id) lastFieldNoteId = undefined;
     session.active = item.id;
     persist();
     ui.captureStatus.textContent = '';
@@ -304,6 +384,7 @@ async function savePhoto(file, target, canvas) {
     saving = true;
     render();
     const returnToReview = !!retakeId;
+    const task = activeFollowup;
     const replaces = retakeId || (target === risk ? currentRiskPhoto(store.get())?.[0] : undefined);
     try {
         const prepared = await preparePhoto(file);
@@ -319,14 +400,17 @@ async function savePhoto(file, target, canvas) {
         const qualityWarning = cameraPhotoWarning(canvas);
         if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
         const id = 'field-photo:' + crypto.randomUUID();
-        const saved = await store.recordPhoto(target.section, photoLabel(target), prepared.dataUrl, {
+        const label = task?.kind === 'measurement' ? target.label + ' · Downspout · Measurement'
+            : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(target);
+        const saved = await store.recordPhoto(target.section, label, prepared.dataUrl, {
             id, fieldCaptureShot: target.id, elevationKey: target.elevationKey,
             qualityWarning, convertedFrom: prepared.convertedFrom,
+            ...(task ? { fieldCaptureTask: task.kind, fieldCaptureDamage: task.target } : {}),
             ...(replaces ? { fieldCaptureRetakeOf: replaces } : {})
         });
         if (!saved) throw new Error('Photo could not be saved. Try again.');
         ui.captureStatus.textContent = '';
-        if (target === risk || returnToReview) stopCamera();
+        if (target === risk || returnToReview || task) stopCamera();
         if (returnToReview) reviewShown = true;
         retakeId = undefined;
         void checkSavedPhotos();
@@ -354,7 +438,7 @@ function refinementsFor(item) {
 
 function photoContext(record, photo, item) {
     return Object.values(record.observations).filter(note =>
-        note.photoId === photo.id || note.fieldCaptureShot === item.id ||
+        (photo.id && note.photoId === photo.id) || note.fieldCaptureShot === item.id ||
         (item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label
     ).map(note => note.details || '').filter(Boolean).join('\n').slice(-2500);
 }
@@ -362,6 +446,7 @@ function photoContext(record, photo, item) {
 async function checkPhoto(item, photo, context) {
     const key = 'fieldPhotoReview:' + photo.revision;
     const allowedSubjects = refinementsFor(item);
+    const reportedDamage = damageTargets(context);
     try {
         const source = await photoReviewImage(store, photo);
         if (!session.ai || !navigator.onLine || store.get().id !== recordId) return;
@@ -370,10 +455,10 @@ async function checkPhoto(item, photo, context) {
             apiKey: window.getAPIKey(), signal: AbortSignal.timeout(30000),
             payload: {
                 model: 'gpt-4.1', max_tokens: 160,
-                system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes.',
+                system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. Also return downspoutVisible as a boolean, including when a clearly identifiable drain pipe or elbow appears at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.',
                 messages: [{ role: 'user', content: [
                     { type: 'text', text: 'Expected subject: ' + item.label },
-                    { type: 'text', text: JSON.stringify({ location: photoLabel(item), allowedSubjects, inspectorNotes: context }) },
+                    { type: 'text', text: JSON.stringify({ location: photoLabel(item), allowedSubjects, inspectorNotes: context, reportedDamage, capturePurpose: photo.fieldCaptureTask || '' }) },
                     { type: 'image', source: { media_type: mediaType, data: base64Data } }
                 ] }]
             }
@@ -381,7 +466,7 @@ async function checkPhoto(item, photo, context) {
         if (!response.ok) throw new Error('Photo review unavailable');
         const result = await response.json();
         const output = result.output?.flatMap(item => item.content || []).find(item => item.type === 'output_text');
-        const { issue, view, subject } = JSON.parse(output?.text || result.output_text);
+        const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage } = JSON.parse(output?.text || result.output_text);
         if (!['', 'Photo appears blurry', 'Photo may show a different subject'].includes(issue)) throw new Error('Unexpected review result');
         const latest = store.get();
         const currentPhoto = latest.photos[photo.id];
@@ -390,16 +475,30 @@ async function checkPhoto(item, photo, context) {
             photoContext(latest, photo, item) !== context) return;
         const viewLabel = view === 'Overview' && !subject ? ['Overview']
             : ['Close-up', 'Detail'].includes(view) && allowedSubjects?.includes(subject) ? [subject, view] : [];
-        if (allowedSubjects && !issue) {
+        const visible = downspoutVisible === true || (allowedSubjects?.includes('Downspout') && subject === 'Downspout');
+        const measured = !issue && visible && Number.isFinite(downspoutSizeInches) && downspoutSizeInches > 0;
+        if (measured && item.elevationKey) {
+            store.labelGuidedPhotos(recordId, [{
+                id: photo.id, revision: photo.revision,
+                label: `${photoLabel(item)} · ${downspoutSizeInches}-inch downspout · Measurement`
+            }]);
+        } else if (allowedSubjects && !issue && !photo.fieldCaptureTask) {
             store.labelGuidedPhotos(recordId, [{
                 id: photo.id, revision: photo.revision, label: [photoLabel(item), ...viewLabel].join(' · ')
             }]);
         }
-        store.note(key, { issue, context, subjectId: photo.fieldCaptureShot, version: 2 });
+        store.note(key, {
+            issue, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion,
+            downspoutVisible: !!visible,
+            downspoutSizeInches: measured ? downspoutSizeInches : null,
+            documentedDamage: !issue && Array.isArray(documentedDamage)
+                ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
+        });
+        renderFieldEvidence();
         if (reviewShown) renderOrganizer(savedPhotos());
     } catch {
         if (navigator.onLine && store.get().id === recordId) {
-            try { store.note(key, { failed: true, context, subjectId: photo.fieldCaptureShot, version: 2 }); } catch { /* Review can be retried. */ }
+            try { store.note(key, { failed: true, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion }); } catch { /* Review can be retried. */ }
         }
     }
 }
@@ -428,7 +527,7 @@ async function checkSavedPhotos(retry = false) {
                 if (item === risk ? currentRiskPhoto(record)?.[0] !== photo.id : retaken.has(photo.id)) continue;
                 const context = photoContext(record, photo, item);
                 const prior = item === risk ? riskPhotoReview(record, photo) : record.notes['fieldPhotoReview:' + photo.revision];
-                const currentCheck = item === risk ? prior : prior?.version === 2 &&
+                const currentCheck = item === risk ? prior : prior?.version === photoCheckVersion &&
                     prior.subjectId === photo.fieldCaptureShot && prior.context === context ? prior : undefined;
                 if (currentCheck && (!currentCheck.failed || !retryFailed)) continue;
                 aiJobs.add(photo.revision);
@@ -443,6 +542,7 @@ async function checkSavedPhotos(retry = false) {
         }
     } finally {
         checkingPhotos = false;
+        renderFieldEvidence();
         if (reviewShown) renderExceptions(savedPhotos());
     }
 }
@@ -559,7 +659,7 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote) {
     const item = hailSlopes.find(candidate => candidate.id === slope + '-slope') ||
         slopes.find(candidate => candidate.id === slope) ||
         elevations.find(candidate => candidate.id === elevation) || target;
-    store.saveObservation({
+    lastFieldNoteId = store.saveObservation({
         ...(recordedNote ? { ...recordedNote, audioPending: false } : {}),
         section: item?.section || 'Miscellaneous',
         location: item?.label || '',
@@ -567,6 +667,7 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote) {
         dictated, fieldCaptureShot: item?.id, elevationKey: item?.elevationKey,
         ...(hitsPerSquare === undefined ? {} : { hitsPerSquare })
     }, { clearDraft: false });
+    renderFieldEvidence();
     void checkSavedPhotos();
 }
 
@@ -800,8 +901,8 @@ ui.shutter.onclick = () => {
         }
     }, 'image/jpeg', .95);
 };
-ui.openCamera.onclick = () => selectShot(activeItem(), retakeId);
-ui.closeCamera.onclick = stopCamera;
+ui.openCamera.onclick = () => selectShot(activeItem(), retakeId, activeFollowup);
+ui.closeCamera.onclick = () => { stopCamera(); renderFieldEvidence(); };
 ui.deviceCamera.onclick = () => openPicker(ui.nativePhoto);
 ui.addPhoto.onclick = () => openPicker(ui.filePhoto);
 for (const input of [ui.nativePhoto, ui.filePhoto]) {

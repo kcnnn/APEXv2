@@ -108,3 +108,6 @@ p:empty { display: none; }
 .organize-photo img { width:64px; height:48px; object-fit:cover; }
 .organize-photo label { min-width:0; }
 .organize-photo select { display:block; width:100%; min-height:44px; font:inherit; }
+
+#savedFieldNotes p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#fieldFollowups button, #reviewFollowups button { color: #8f1622; font-weight: 650; }
