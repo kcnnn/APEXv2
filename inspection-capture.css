@@ -39,7 +39,7 @@ form:not([hidden]) { display: grid; gap: .75rem; }
 ul { list-style: none; padding: 0; display: grid; gap: .4rem; }
 ul button { width: 100%; text-align: left; }
 #subjects button[aria-pressed="true"] { border-color: #a71320; box-shadow: inset 3px 0 #a71320; font-weight: 700; }
-#subjects button span { float: right; color: #4d5155; }
+#subjects button span:not([hidden]) { display: block; color: #4d5155; font-size: .8rem; }
 .capture-dock {
     padding: .5rem;
     background: #ecece8;
@@ -96,13 +96,23 @@ p:empty { display: none; }
 #openingVoice { min-height: 54px; font-weight: 700; }
 #openingTranscript { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-#subjects {
-    display: grid;
-    gap: .65rem;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+#subjects { display: grid; gap: .35rem; }
+#subjects details { margin: 0; }
+#subjects summary {
+    box-sizing: border-box;
+    min-height: 48px;
+    padding: .7rem .85rem;
+    border: 1px solid #b7b7b3;
+    border-radius: .55rem;
+    background: white;
+    cursor: pointer;
+    font-weight: 700;
+    touch-action: manipulation;
 }
-#subjects h2 { margin: .8rem 0 .4rem; }
-#subjects ul { margin: 0; }
+#subjects ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: .35rem 0 .25rem;
+}
 #connectionStatus { color: #4d5155; }
 .organize-photo { display:flex; align-items:center; gap:.65rem; margin:.6rem 0; }
 .organize-photo img { width:64px; height:48px; object-fit:cover; }

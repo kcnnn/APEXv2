@@ -58,6 +58,7 @@ let fileTarget;
 let retakeId;
 let activeFollowup;
 let lastFieldNoteId;
+let activeLocationGroup;
 const photoCheckVersion = 3;
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
@@ -120,11 +121,18 @@ function render() {
     ui.reviewButton.disabled = opening || saving || encoding;
     if (ui.subjects.dataset.loss !== session.loss) {
         ui.subjects.dataset.loss = session.loss;
+        activeLocationGroup = undefined;
         const groups = session.loss === 'hail' ? hailGroups : [['Photo labels', items()]];
         ui.subjects.replaceChildren(...groups.map(([heading, group]) => {
-            const section = document.createElement('section');
-            const title = document.createElement('h2');
+            const section = document.createElement('details');
+            section.setAttribute('name', 'capture-locations');
+            const title = document.createElement('summary');
             title.textContent = heading;
+            title.addEventListener('click', () => {
+                if (!section.open) {
+                    for (const expanded of ui.subjects.querySelectorAll('details[open]')) expanded.open = false;
+                }
+            });
             const list = document.createElement('ul');
             for (const item of group) {
                 const li = document.createElement('li');
@@ -141,8 +149,17 @@ function render() {
             return section;
         }));
     }
+    const selected = activeItem().id;
     for (const button of ui.subjects.querySelectorAll('button[data-shot]')) {
-        const active = activeItem().id === button.dataset.shot;
+        const active = selected === button.dataset.shot;
+        if (active) {
+            const section = button.closest('details');
+            if (activeLocationGroup !== section) {
+                activeLocationGroup = section;
+                for (const expanded of ui.subjects.querySelectorAll('details[open]')) expanded.open = false;
+                section.open = true;
+            }
+        }
         const count = counts.get(button.dataset.shot);
         button.disabled = opening || saving || encoding;
         button.setAttribute('aria-pressed', String(active));
