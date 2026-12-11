@@ -35,6 +35,7 @@ let linkedPhotoId = requestedPhoto && InspectionField.guidedStageFor(requestedPh
 if (!linkedNoteId && linkedPhotoId) linkedNoteId = `guided-photo-note:${linkedPhotoId}`;
 let importing = false;
 const stageReviews = new Map();
+const openedPhotoFollowups = new Set();
 const running = new Map();
 let timer;
 let recognition;
@@ -223,6 +224,14 @@ function downspoutMeasurementLabel(stage, sizeInches) {
 }
 
 
+function pendingFollowups(stage, checks) {
+    return checks.filter(text => !openedPhotoFollowups.has(JSON.stringify([stage.key, text])));
+}
+
+function markPhotoFollowupOpened(task) {
+    if (task) openedPhotoFollowups.add(JSON.stringify([current().key, task.text]));
+}
+
 function followupItem(text, position = index) {
     const item = document.createElement('li');
     const isPhotoRequest = /^photograph\b/i.test(text) ||
@@ -257,7 +266,9 @@ function show(message, checks = [], retry = false) {
     if (mechanicalDamage && (review?.signature !== snapshot.signature || review.error)) {
         checks = [...new Set([mechanicalDamageReminder(mechanicalDamage), ...checks])];
     }
-    ui.Checks.replaceChildren(...checks.map(text => followupItem(text)));
+    const pending = pendingFollowups(snapshot.stage, checks);
+    ui.Checks.replaceChildren(...pending.map(text => followupItem(text)));
+    if (!message && !pending.length) ui.Status.textContent = 'No follow-ups flagged.';
     ui.Retry.hidden = !retry;
     ui.Enable.hidden = !window.isAPIKeyConfigured() || enabled();
     ui.Setup.hidden = !!window.isAPIKeyConfigured();
@@ -775,7 +786,8 @@ function renderFollowups() {
         else if (position <= index && (stage.elevationKey || stage.key === 'edge' || stage.key === 'roof')) {
             checks = ['No photos or notes recorded.'];
         }
-        if (!checks?.length) continue;
+        checks = pendingFollowups(stage, checks || []);
+        if (!checks.length) continue;
         const section = document.createElement('section');
         const heading = document.createElement('h3');
         const jump = document.createElement('button');
@@ -833,6 +845,7 @@ async function openCamera(task) {
         });
         ui.Preview.srcObject = cameraStream;
         ui.CameraPanel.hidden = false;
+        markPhotoFollowupOpened(task);
         cameraShots = 0;
         ui.CameraQuality.textContent = '';
         ui.CaptureStatus.textContent = '';
@@ -849,7 +862,11 @@ async function openCamera(task) {
     }
 }
 ui.Camera.onclick = () => void openCamera();
-ui.NativeCamera.onclick = () => ui.CameraInput.click();
+ui.NativeCamera.onclick = () => {
+    ui.CameraInput.click();
+    markPhotoFollowupOpened(cameraTask);
+    scheduleCheck(0);
+};
 ui.Preview.onloadeddata = controls;
 ui.Shutter.onclick = async () => {
     if (!cameraStream || takingPhoto || !ui.Preview.videoWidth) return;
