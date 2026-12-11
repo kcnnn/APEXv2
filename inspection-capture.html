@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=3">
+    <link rel="stylesheet" href="inspection-capture.css?v=4">
 </head>
 <body>
     <main>
@@ -17,7 +17,7 @@
             <p id="claimAddress"></p>
             <p>Say why you’re here and what kind of loss was reported.</p>
             <p class="example">“I’m here to inspect reported hail damage to the roof.”</p>
-            <button id="openingVoice" class="primary" type="button">Hold to dictate</button>
+            <button id="openingVoice" class="primary" type="button">Start dictation</button>
             <p id="openingStatus" role="status"></p>
             <p id="openingTranscript"></p>
             <form id="openingFallback" hidden>
@@ -43,7 +43,7 @@
             <p id="captureStatus" role="status"></p>
             <div id="subjects" aria-label="Photo locations"></div>
             <div class="capture-controls">
-                <button id="voice" type="button">Hold to talk</button>
+                <button id="voice" type="button">Start voice note</button>
                 <button id="deviceCamera" type="button" hidden>Device camera</button>
                 <button id="addPhoto" type="button">Add photo</button>
             </div>
@@ -84,6 +84,6 @@
     </main>
     <script src="inspection-store.js?v=5"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=5"></script>
+    <script type="module" src="inspection-capture.js?v=6"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

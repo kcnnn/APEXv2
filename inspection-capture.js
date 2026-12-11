@@ -48,7 +48,9 @@ let saving = false;
 let encoding = false;
 let recognition;
 let speechError = '';
-let releaseRequested = false;
+let stopRequested = false;
+let voiceButton;
+let speechStopTimer;
 let fileTarget;
 let retakeId;
 
@@ -127,7 +129,7 @@ function render() {
         return section;
     }));
     ui.connectionStatus.textContent = navigator.onLine ? '' : 'Offline · Photos and notes save on this device.';
-    ui.voice.disabled = !SpeechRecognition && !offlineRecordingAvailable();
+    ui.voice.disabled = ui.voice.hasAttribute('data-finishing') || (!SpeechRecognition && !offlineRecordingAvailable());
     ui.voiceFallback.hidden = navigator.onLine && !!SpeechRecognition && !voiceUnavailable;
     if (reviewShown) {
         renderExceptions(photos);
@@ -443,6 +445,7 @@ async function checkSavedPhotos(retry = false) {
 }
 
 function showReview() {
+    stopVoice();
     retakeId = undefined;
     stopCamera();
     reviewShown = true;
@@ -487,14 +490,18 @@ async function transcribeSavedNotes() {
 
 async function recordOfflineVoice(target) {
     if (recording) return;
-    const job = { released: false };
+    const job = { stopped: false };
     recording = job;
+    setVoiceState(ui.voice, 'active');
+    ui.voiceStatus.textContent = 'Starting microphone…';
     try {
         const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
         job.microphone = microphone;
-        if (job.released) {
+        if (job.stopped) {
             microphone.getTracks().forEach(track => track.stop());
             recording = undefined;
+            setVoiceState(ui.voice, 'idle');
+            ui.voiceStatus.textContent = 'Recording canceled.';
             return;
         }
         const recorder = new MediaRecorder(microphone);
@@ -505,8 +512,12 @@ async function recordOfflineVoice(target) {
             clearTimeout(job.timeout);
             microphone.getTracks().forEach(track => track.stop());
             recording = undefined;
-            delete ui.voice.dataset.recording;
-            if (!chunks.length || job.failed) return;
+            setVoiceState(ui.voice, 'idle');
+            if (job.failed) return;
+            if (!chunks.length) {
+                ui.voiceStatus.textContent = 'No audio recorded. Tap Start voice note to try again.';
+                return;
+            }
             try {
                 const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0].type });
                 await store.saveFieldRecording(recordId, {
@@ -525,11 +536,11 @@ async function recordOfflineVoice(target) {
         };
         recorder.start();
         job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
-        ui.voice.dataset.recording = '';
         ui.voiceStatus.textContent = 'Recording on this device…';
     } catch {
         job.microphone?.getTracks().forEach(track => track.stop());
         recording = undefined;
+        setVoiceState(ui.voice, 'idle');
         ui.voiceStatus.textContent = 'Could not record audio. You can enter a note below.';
         ui.voiceFallback.hidden = false;
     }
@@ -600,19 +611,33 @@ function saveOpeningNote(transcript, dictated = true) {
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const offlineRecordingAvailable = () => !!(window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
 let voiceUnavailable = false;
+function setVoiceState(button, state) {
+    const start = button === ui.openingVoice ? 'Start dictation' : 'Start voice note';
+    const stop = button === ui.openingVoice ? 'Stop dictation' : 'Stop voice note';
+    button.textContent = state === 'active' ? stop : state === 'finishing' ? 'Finishing…' : start;
+    button.toggleAttribute('data-recording', state === 'active');
+    button.toggleAttribute('data-finishing', state === 'finishing');
+    button.disabled = state === 'finishing';
+}
+
 function startVoice(button, status, save, onUnavailable) {
     if (recognition || !SpeechRecognition) return;
     const speech = new SpeechRecognition();
     recognition = speech;
-    releaseRequested = false;
+    voiceButton = button;
+    stopRequested = false;
     speechError = '';
     speech.lang = 'en-US';
     speech.continuous = true;
     let transcript = '';
+    setVoiceState(button, 'active');
+    status.textContent = 'Starting microphone…';
     speech.onstart = () => {
-        button.dataset.recording = '';
-        status.textContent = 'Listening…';
-        if (releaseRequested) speech.stop();
+        if (stopRequested) {
+            try { speech.stop(); } catch { /* The browser may already be finishing. */ }
+        } else {
+            status.textContent = 'Listening…';
+        }
     };
     speech.onresult = event => {
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -625,9 +650,12 @@ function startVoice(button, status, save, onUnavailable) {
         onUnavailable?.();
     };
     speech.onend = () => {
+        if (recognition !== speech) return;
+        clearTimeout(speechStopTimer);
         recognition = undefined;
-        delete button.dataset.recording;
-        status.textContent = speechError || 'No speech recorded. Hold the button while speaking.';
+        voiceButton = undefined;
+        setVoiceState(button, 'idle');
+        status.textContent = speechError || 'No speech recorded. Tap start to try again.';
         if (transcript.trim()) {
             try { save(transcript.trim()); }
             catch (error) { status.textContent = error.message; }
@@ -636,6 +664,8 @@ function startVoice(button, status, save, onUnavailable) {
     try { speech.start(); }
     catch {
         recognition = undefined;
+        voiceButton = undefined;
+        setVoiceState(button, 'idle');
         status.textContent = 'Unable to start dictation.';
         onUnavailable?.();
     }
@@ -643,13 +673,23 @@ function startVoice(button, status, save, onUnavailable) {
 
 function stopVoice() {
     if (recording) {
-        recording.released = true;
+        if (recording.stopped) return;
+        recording.stopped = true;
+        setVoiceState(ui.voice, 'finishing');
+        ui.voiceStatus.textContent = 'Saving voice note…';
         if (recording.recorder?.state === 'recording') recording.recorder.stop();
         return;
     }
-    if (!recognition || releaseRequested) return;
-    releaseRequested = true;
-    try { recognition.stop(); } catch { /* Startup may still be pending. */ }
+    if (!recognition || stopRequested) return;
+    stopRequested = true;
+    setVoiceState(voiceButton, 'finishing');
+    (voiceButton === ui.openingVoice ? ui.openingStatus : ui.voiceStatus).textContent = 'Finishing dictation…';
+    const speech = recognition;
+    speechStopTimer = setTimeout(() => {
+        try { speech.abort(); } catch { /* The browser may have already stopped. */ }
+        speech.onend();
+    }, 8000);
+    try { speech.stop(); } catch { /* Startup may still be pending. */ }
 }
 
 function bindDictation(button, status, save, onUnavailable) {
@@ -658,8 +698,14 @@ function bindDictation(button, status, save, onUnavailable) {
         status.textContent = 'Dictation is unavailable in this browser.';
         onUnavailable?.();
     }
-    const start = () => {
-        if (recognition || recording) return;
+    button.onclick = () => {
+        if (recognition || recording) {
+            if (button === voiceButton || (recording && button === ui.voice)) {
+                countTap();
+                stopVoice();
+            }
+            return;
+        }
         countTap();
         if (button === ui.voice && (!navigator.onLine || !SpeechRecognition) && offlineRecordingAvailable()) {
             void recordOfflineVoice(activeItem());
@@ -667,22 +713,7 @@ function bindDictation(button, status, save, onUnavailable) {
         }
         startVoice(button, status, save(), onUnavailable);
     };
-    button.onpointerdown = event => {
-        if (event.button !== 0) return;
-        button.setPointerCapture(event.pointerId);
-        start();
-    };
-    button.onpointerup = button.onpointercancel = button.onlostpointercapture = stopVoice;
-    button.onkeydown = event => {
-        if (event.key !== ' ' && event.key !== 'Enter') return;
-        event.preventDefault();
-        if (!event.repeat) start();
-    };
-    button.onkeyup = event => {
-        if (event.key !== ' ' && event.key !== 'Enter') return;
-        event.preventDefault();
-        stopVoice();
-    };
+    button.oncontextmenu = event => event.preventDefault();
 }
 
 ui.claimAddress.textContent = initial.property?.address || '';
