@@ -93,6 +93,9 @@ const { chromium } = require('playwright');
                     reportedDamage: notes.includes('small dent at the lower-right corner of the door') ?
                         [{ quote: 'small dent at the lower-right corner of the door', description: 'dent at the lower-right corner of the door' }] : [],
                     damageCloseUps: differentDownspout ? [{ photo: 1, damage: 1 }] : [{ photo: 99, damage: 1 }] };
+                if (notes.includes('Downspout is plastic and painted')) {
+                    result.downspoutMissingNoteFields = ['material', 'paint'];
+                }
                 if (notes.includes('mechanical damage to the bottom right corner')) {
                     result.checks.push('No actionable follow-ups; overview and noted damage are documented.');
                     result.downspoutPhotoChecks = [];
@@ -210,6 +213,13 @@ const { chromium } = require('playwright');
             'Record the downspout material (aluminum, plastic, or other).'
         ]);
         assert.match(await locator('Photos').innerText(), /Front elevation · 3-inch downspout · Measurement/);
+        const previousNote = await locator('Notes').inputValue();
+        const paintedPlasticNote = 'No hail damage mechanical damage to bottom right corner of metal door Downspout is plastic and painted';
+        await locator('Notes').fill(paintedPlasticNote);
+        await page.waitForFunction(note =>
+            JSON.parse(InspectionStore.get().notes['guidedReview:front']?.signature || '[]')[4]?.includes(note), paintedPlasticNote);
+        assert.doesNotMatch(await locator('Checks').innerText(), /downspout material|whether the downspout is painted/);
+        await locator('Notes').fill(previousNote);
         await locator('Mic').click();
         rejectStageRequest = true;
         await locator('Mic').click();
