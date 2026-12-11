@@ -129,8 +129,20 @@ p:empty { display: none; }
 .organize-photo label { min-width:0; }
 .organize-photo select { display:block; width:100%; min-height:44px; font:inherit; }
 
-#savedFieldNotes p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#fieldNotes, #fieldFollowups, #photoCheckStatus {
+    margin: .55rem 0;
+    padding: .55rem .7rem;
+    border: 1px solid #d5d5d2;
+    border-radius: .65rem;
+    background: #fff;
+}
+#fieldNotes summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; font-weight: 650; }
+#savedFieldNotes p { margin: .35rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#fieldFollowups h2 { margin: 0 0 .35rem; font-size: 1rem; }
+#fieldFollowups ul { margin: 0; }
 #fieldFollowups button, #reviewFollowups button { color: #8f1622; font-weight: 650; }
+#photoCheckStatus span:not(:empty) { display: block; font-size: .9rem; margin-bottom: .25rem; }
+#photoCheckStatus a:not([hidden]) { display: inline-block; min-height: 44px; align-content: center; }
 
 /* A Risk shot has one primary action at a time. */
 #capture[data-risk] :is(#voice, #voiceStatus, .note-entry, #fieldNotes, #fieldFollowups, #subjects, #closeCamera, #reviewButton) {

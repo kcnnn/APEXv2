@@ -13,7 +13,11 @@ const { chromium } = require('playwright');
         page.on('pageerror', error => errors.push(error.message));
         const apiCalls = [];
         await context.route('https://api.openai.com/v1/responses', route => {
-            const content = route.request().postDataJSON().input[0].content;
+            const request = route.request().postDataJSON();
+            if (request.instructions.startsWith('Look only for an identifiable downspout')) {
+                return route.fulfill({ json: { output_text: '{"downspoutVisible":false,"evidence":""}' } });
+            }
+            const content = request.input[0].content;
             const input = JSON.parse(content[1].text);
             apiCalls.push(input);
             const details = input.location === 'Roof · Front slope'

@@ -47,6 +47,7 @@ let reviewShown = reviewRequested && !!subjectsByLoss[session.loss];
 if (reviewRequested && !reviewShown) location.replace('inspection-review.html');
 let stream;
 let opening = false;
+let preferDeviceCamera = false;
 let saving = false;
 let encoding = false;
 let recognition;
@@ -60,7 +61,7 @@ let retakeId;
 let activeFollowup;
 let lastFieldNoteId;
 let activeLocationGroup;
-const photoCheckVersion = 4;
+const photoCheckVersion = 5;
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
     : [risk, lossDetail, ...(subjectsByLoss[session.loss] || [])];
@@ -203,7 +204,7 @@ function fieldFollowups(item, record, photos) {
         if (photo.fieldCaptureTask !== kind || (target && photo.fieldCaptureDamage !== target) || photo.qualityWarning) return false;
         const check = record.notes['fieldPhotoReview:' + photo.revision];
         return !record.notes.fieldCapture?.ai || check?.version !== photoCheckVersion ||
-            check.subjectId !== item.id || check.failed;
+            check.subjectId !== item.id;
     });
     const tasks = damageTargets(context).filter(target =>
         !checks.some(check => check.documentedDamage?.includes(target)) && !awaitingReview('damage', target)
@@ -212,7 +213,7 @@ function fieldFollowups(item, record, photos) {
     const measured = checks.some(check => Number.isFinite(check.downspoutSizeInches));
     if (item.elevationKey && (downspoutVisible || notesMentionDownspout(context))) {
         if (!measured && !awaitingReview('measurement')) {
-            tasks.push({ item, kind: 'measurement', text: 'Photograph the downspout with a readable tape measure.' });
+            tasks.push({ item, kind: 'measurement', text: 'Take a close-up of the downspout with a readable tape measure.' });
         }
         const needsMaterial = !downspoutMaterialRecorded(context);
         const needsPaint = !downspoutPaintRecorded(context);
@@ -272,17 +273,21 @@ function renderPhotoCheckStatus(record, photos, item) {
     ui.photoCheckStatus.hidden = true;
     if (item === risk || !current.length) return;
     const configured = window.isAPIKeyConfigured();
-    const failed = current.some(photo => {
-        const check = record.notes['fieldPhotoReview:' + photo.revision];
-        return check?.version === photoCheckVersion && check.subjectId === item.id && check.failed;
-    });
-    if (session.ai && configured && !failed) return;
+    const failure = current.map(photo => record.notes['fieldPhotoReview:' + photo.revision])
+        .find(check => check?.version === photoCheckVersion && check.subjectId === item.id && check.failed);
+    if (session.ai && configured && !failure) return;
     ui.photoCheckStatus.hidden = false;
-    ui.photoCheckStatus.textContent = !configured ? 'Set up OpenAI for photo checks'
-        : !session.ai ? 'Turn on photo checks' : 'Photo checks need attention';
-    ui.photoCheckStatus.href = configured ? '#settings' : 'api-setup.html?return=inspection-capture.html';
-    ui.photoCheckStatus.onclick = () => {
-        if (configured) ui.settings.open = true;
+    ui.photoCheckRetry.hidden = !(configured && session.ai && failure && failure.status !== 401 && failure.status !== 403);
+    ui.photoCheckMessage.textContent = failure?.status === 429 ? 'OpenAI is limiting photo checks.'
+        : failure?.status === 401 || failure?.status === 403 ? 'OpenAI rejected the photo check request.'
+            : failure ? 'A photo check couldn’t finish.' : '';
+    ui.photoCheckSettings.hidden = !ui.photoCheckRetry.hidden;
+    ui.photoCheckSettings.textContent = !configured || failure?.status === 401 || failure?.status === 403
+        ? 'Set up OpenAI for photo checks' : 'Turn on photo checks';
+    ui.photoCheckSettings.href = !configured || failure?.status === 401 || failure?.status === 403
+        ? 'api-setup.html?return=inspection-capture.html' : '#settings';
+    ui.photoCheckSettings.onclick = () => {
+        if (ui.photoCheckSettings.getAttribute('href') === '#settings') ui.settings.open = true;
     };
 }
 
@@ -408,8 +413,11 @@ async function selectShot(item, photoId, followup) {
     ui.captureStatus.textContent = '';
     ui.deviceCamera.hidden = true;
     render();
-    if (stream) return;
-    if (!navigator.mediaDevices?.getUserMedia) {
+    if (stream?.getVideoTracks().some(track => track.readyState === 'live')) {
+        if (followup) revealCamera();
+        return;
+    }
+    if (preferDeviceCamera || !navigator.mediaDevices?.getUserMedia) {
         openPicker(ui.nativePhoto);
         return;
     }
@@ -419,17 +427,22 @@ async function selectShot(item, photoId, followup) {
         stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
         ui.preview.srcObject = stream;
         renderCamera();
-        const dock = ui.captureDock.getBoundingClientRect();
-        if (dock.top < 0 || dock.bottom > window.innerHeight) {
-            ui.captureDock.scrollIntoView({ block: 'start' });
-        }
+        revealCamera();
     } catch {
+        preferDeviceCamera = true;
         ui.deviceCamera.hidden = false;
         ui.captureStatus.textContent = 'Live camera unavailable. Use the device camera or add a photo.';
+        if (followup && navigator.userActivation?.isActive) openPicker(ui.nativePhoto);
     } finally {
         opening = false;
         render();
     }
+}
+
+function revealCamera() {
+    const dock = ui.captureDock.getBoundingClientRect();
+    const viewportHeight = window.visualViewport?.height || window.innerHeight;
+    if (dock.top < 0 || dock.bottom > viewportHeight) ui.captureDock.scrollIntoView({ block: 'start' });
 }
 
 function openPicker(input) {
@@ -507,20 +520,51 @@ function photoContext(record, photo, item) {
     ).map(note => note.details || '').filter(Boolean).join('\n').slice(-2500);
 }
 
+const photoIssueValues = ['', 'Photo appears blurry', 'Photo may show a different subject'];
+
+function readPhotoCheck(result) {
+    const output = result.output?.flatMap(item => item.content || []).find(item => item.type === 'output_text');
+    const text = output?.text || result.output_text;
+    if (typeof text !== 'string') throw new Error('Missing photo assessment');
+    return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
+}
+
+function photoCheckFormat(allowedSubjects) {
+    return {
+        format: {
+            type: 'json_schema', name: 'inspection_photo_check', strict: true,
+            schema: {
+                type: 'object', additionalProperties: false,
+                properties: {
+                    issue: { type: 'string', enum: photoIssueValues },
+                    view: { type: 'string', enum: ['', 'Overview', 'Close-up', 'Detail'] },
+                    subject: { type: 'string', enum: ['', ...(allowedSubjects || [])] },
+                    downspoutVisible: { type: 'boolean' },
+                    downspoutSizeInches: { type: ['number', 'null'] },
+                    documentedDamage: { type: 'array', items: { type: 'string' } }
+                },
+                required: ['issue', 'view', 'subject', 'downspoutVisible', 'downspoutSizeInches', 'documentedDamage']
+            }
+        }
+    };
+}
+
 async function checkPhoto(item, photo, context) {
     const key = 'fieldPhotoReview:' + photo.revision;
     const allowedSubjects = refinementsFor(item);
     const reportedDamage = damageTargets(context);
+    let responseStatus;
     try {
         const source = await photoReviewImage(store, photo);
         if (!session.ai || !navigator.onLine || store.get().id !== recordId) return;
         const { mediaType, base64Data } = window.parseDataUrl(source);
         const edges = item.elevationKey && !photo.fieldCaptureTask
             ? await store.getPhoto(photo.id).then(original => elevationEdgeImages(original || source)).catch(() => []) : [];
+        if (!session.ai || !navigator.onLine || store.get().id !== recordId) return;
         const response = await window.sendOpenAIRequest({
             apiKey: window.getAPIKey(), signal: AbortSignal.timeout(30000),
             payload: {
-                model: 'gpt-4.1', max_tokens: 160,
+                model: 'gpt-4.1', max_tokens: 600, text: photoCheckFormat(allowedSubjects),
                 system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. For elevation photos, the first image is the entire photo. Additional images are enlarged left and right edge crops of that exact photo. Follow both wall edges from the eaves to the ground to find painted or partly obscured drainpipes and elbows. Distinguish them from corner trim, conduit, and shadows. Return downspoutVisible true for a clearly identifiable segment, even at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.',
                 messages: [{ role: 'user', content: [
                     { type: 'text', text: 'Expected subject: ' + item.label },
@@ -529,11 +573,15 @@ async function checkPhoto(item, photo, context) {
                 ] }]
             }
         });
-        if (!response.ok) throw new Error('Photo review unavailable');
-        const result = await response.json();
-        const output = result.output?.flatMap(item => item.content || []).find(item => item.type === 'output_text');
-        const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage } = JSON.parse(output?.text || result.output_text);
-        if (!['', 'Photo appears blurry', 'Photo may show a different subject'].includes(issue)) throw new Error('Unexpected review result');
+        if (!response.ok) {
+            responseStatus = response.status;
+            throw new Error('Photo review unavailable');
+        }
+        const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage } = readPhotoCheck(await response.json());
+        if (!photoIssueValues.includes(issue)) throw new Error('Unexpected review result');
+        const foundDownspout = downspoutVisible === true || (allowedSubjects?.includes('Downspout') && subject === 'Downspout');
+        const visible = foundDownspout || (item.elevationKey && !photo.fieldCaptureTask && !issue &&
+            (view === 'Overview' || !subject) && await scanElevationDownspout(mediaType, base64Data, edges));
         const latest = store.get();
         const currentPhoto = latest.photos[photo.id];
         if (!session.ai || latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
@@ -541,8 +589,7 @@ async function checkPhoto(item, photo, context) {
             photoContext(latest, photo, item) !== context) return;
         const viewLabel = view === 'Overview' && !subject ? ['Overview']
             : ['Close-up', 'Detail'].includes(view) && allowedSubjects?.includes(subject) ? [subject, view] : [];
-        const visible = downspoutVisible === true || (allowedSubjects?.includes('Downspout') && subject === 'Downspout');
-        const measured = !issue && visible && Number.isFinite(downspoutSizeInches) && downspoutSizeInches > 0;
+        const measured = !issue && foundDownspout && Number.isFinite(downspoutSizeInches) && downspoutSizeInches > 0;
         if (measured && item.elevationKey) {
             store.labelGuidedPhotos(recordId, [{
                 id: photo.id, revision: photo.revision,
@@ -564,8 +611,29 @@ async function checkPhoto(item, photo, context) {
         if (reviewShown) renderOrganizer(savedPhotos());
     } catch {
         if (navigator.onLine && store.get().id === recordId) {
-            try { store.note(key, { failed: true, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion }); } catch { /* Review can be retried. */ }
+            try { store.note(key, { failed: true, status: responseStatus, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion }); } catch { /* Review can be retried. */ }
         }
+    }
+}
+
+async function scanElevationDownspout(mediaType, base64Data, edges) {
+    if (!session.ai || !navigator.onLine || store.get().id !== recordId) return false;
+    try {
+        const response = await window.sendOpenAIRequest({
+            apiKey: window.getAPIKey(), signal: AbortSignal.timeout(20000),
+            payload: {
+                model: 'gpt-4.1', max_tokens: 300, text: { format: { type: 'json_object' } },
+                system: 'Look only for an identifiable downspout in this elevation. The first photo is the full view. Additional images are crops of its left and right edges. Trace from the gutters to the ground and look for a vertical drainpipe, elbow, or discharge offset. Distinguish pipes from wall trim, conduit, and shadows. Report only what is visible. Return JSON with downspoutVisible (boolean) and evidence (short description of the visible pipe or elbow, or an empty string).',
+                messages: [{ role: 'user', content: [
+                    { type: 'image', source: { media_type: mediaType, data: base64Data } }, ...edges
+                ] }]
+            }
+        });
+        if (!response.ok) return false;
+        const result = readPhotoCheck(await response.json());
+        return result.downspoutVisible === true && typeof result.evidence === 'string' && !!result.evidence.trim();
+    } catch {
+        return false;
     }
 }
 
@@ -1046,6 +1114,10 @@ for (const input of [ui.nativePhoto, ui.filePhoto]) {
         void savePhoto(file, fileTarget);
     };
 }
+ui.photoCheckRetry.onclick = () => {
+    ui.photoCheckMessage.textContent = 'Retrying photo checks…';
+    void checkSavedPhotos(true);
+};
 ui.reviewButton.onclick = showReview;
 ui.backButton.onclick = () => {
     reviewShown = false;

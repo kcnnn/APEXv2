@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=9">
+    <link rel="stylesheet" href="inspection-capture.css?v=10">
 </head>
 <body>
     <main>
@@ -59,6 +59,15 @@
                 <p id="voiceStatus" role="status"></p>
                 <a id="voiceSetup" hidden></a>
             </div>
+            <section id="fieldFollowups" hidden aria-labelledby="fieldFollowupsTitle">
+                <h2 id="fieldFollowupsTitle">Photos to take</h2>
+                <ul></ul>
+            </section>
+            <div id="photoCheckStatus" hidden>
+                <span id="photoCheckMessage" role="status"></span>
+                <a id="photoCheckSettings"></a>
+                <button id="photoCheckRetry" type="button" hidden>Retry photo checks</button>
+            </div>
             <div class="note-entry">
                 <button id="typeVoiceNote" type="button" aria-controls="voiceFallback" aria-expanded="false">Type a note</button>
                 <form id="voiceFallback" hidden>
@@ -68,15 +77,10 @@
                     <button type="submit">Save note</button>
                 </form>
             </div>
-            <section id="fieldNotes" hidden aria-labelledby="savedFieldNotesTitle">
-                <h2 id="savedFieldNotesTitle">Saved notes</h2>
+            <details id="fieldNotes" open hidden>
+                <summary>Saved notes</summary>
                 <div id="savedFieldNotes"></div>
-            </section>
-            <section id="fieldFollowups" hidden aria-labelledby="fieldFollowupsTitle">
-                <h2 id="fieldFollowupsTitle">Photos to take</h2>
-                <ul></ul>
-            </section>
-            <a id="photoCheckStatus" hidden></a>
+            </details>
             <div id="subjects" aria-label="Photo locations"></div>
             <input id="nativePhoto" type="file" accept="image/*" capture="environment" hidden>
             <input id="filePhoto" type="file" accept="image/*,.heic,.heif" hidden>
@@ -113,6 +117,6 @@
     </main>
     <script src="inspection-store.js?v=5"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=15"></script>
+    <script type="module" src="inspection-capture.js?v=16"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>
