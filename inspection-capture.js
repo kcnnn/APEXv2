@@ -117,7 +117,6 @@ function render() {
     ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
     ui.aiReview.checked = session.ai;
     ui.aiVoice.checked = !!session.aiVoice;
-    ui.captureTitle.textContent = session.loss ? lossNames[session.loss] + ' capture' : 'Field capture';
     renderCamera();
     ui.reviewButton.disabled = opening || saving || encoding;
     if (ui.subjects.dataset.loss !== session.loss) {
@@ -793,8 +792,7 @@ function saveOpeningNote(transcript, dictated = true) {
     session.active = risk.id;
     persist();
     render();
-    ui.captureTitle.setAttribute('tabindex', '-1');
-    ui.captureTitle.focus();
+    ui.openCamera.focus({ preventScroll: true });
 }
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;

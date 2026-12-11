@@ -17,6 +17,16 @@ header, .capture-heading {
     justify-content: space-between;
     gap: .75rem;
 }
+.capture-toolbar { padding: .45rem 0; }
+.screen-reader-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
 header { padding: .55rem 0 1rem; border-bottom: 1px solid #d5d5d2; }
 a { color: #8f1622; }
 .brand { color: #232528; font-size: 1.4rem; font-weight: 900; text-decoration: none; }
@@ -47,7 +57,7 @@ ul button { width: 100%; text-align: left; }
     border-radius: .8rem;
     overflow-anchor: none;
 }
-#capture:not(:has(textarea:focus)) .capture-dock[data-live] {
+#capture:not(:has(#voiceFallback:not([hidden]))) .capture-dock[data-live] {
     position: sticky;
     top: env(safe-area-inset-top, 0px);
     z-index: 2;
