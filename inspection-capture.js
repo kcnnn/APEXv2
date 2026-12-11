@@ -1,6 +1,7 @@
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { gableAssumption } from './inspection-roof-form.js';
+import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js';
 
 const store = window.InspectionStore;
 const initial = store.get();
@@ -93,7 +94,9 @@ function renderCamera() {
 function render() {
     const photos = savedPhotos();
     const counts = new Map();
-    for (const photo of photos) counts.set(photo.fieldCaptureShot, (counts.get(photo.fieldCaptureShot) || 0) + 1);
+    for (const photo of photos) {
+        counts.set(photo.fieldCaptureShot, photo.fieldCaptureShot === risk.id ? 1 : (counts.get(photo.fieldCaptureShot) || 0) + 1);
+    }
     const progress = photos.length + (photos.length === 1 ? ' photo captured' : ' photos captured');
     ui.setup.hidden = !!session.loss;
     ui.capture.hidden = !session.loss || reviewShown;
@@ -149,7 +152,9 @@ function render() {
 }
 
 function renderExceptions(photos) {
-    const checks = store.get().notes;
+    const record = store.get();
+    const latestRiskId = currentRiskPhoto(record)?.[0];
+    const checks = record.notes;
     const exceptions = [];
     const retaken = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
     const counts = new Map();
@@ -158,8 +163,8 @@ function renderExceptions(photos) {
         const subject = photo.fieldCaptureShot;
         const number = (counts.get(subject) || 0) + 1;
         counts.set(subject, number);
-        if (retaken.has(photo.id)) continue;
-        const check = checks['fieldPhotoReview:' + photo.revision];
+        if (subject === risk.id ? photo.id !== latestRiskId : retaken.has(photo.id)) continue;
+        const check = subject === risk.id ? riskPhotoReview(record, photo) : checks['fieldPhotoReview:' + photo.revision];
         const label = photo.guidedLabel || photo.label;
         const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (session.ai && check?.subjectId === subject ? check.issue : '');
         if (check?.subjectId !== subject || check.failed) unchecked++;
@@ -174,7 +179,7 @@ function renderExceptions(photos) {
         const detail = document.createElement('small');
         const item = subjectFor(photo.fieldCaptureShot);
         button.type = 'button';
-        button.textContent = (photo.guidedLabel || photo.label || item.label) + ' · Photo ' + number;
+        button.textContent = (photo.guidedLabel || photo.label || item.label) + (item === risk ? '' : ' · Photo ' + number);
         detail.textContent = issue;
         button.append(detail);
         button.onclick = () => selectShot(item, photo.id);
@@ -298,7 +303,8 @@ async function savePhoto(file, target, canvas) {
     if (saving || !target || !file) return;
     saving = true;
     render();
-    const replaces = retakeId;
+    const returnToReview = !!retakeId;
+    const replaces = retakeId || (target === risk ? currentRiskPhoto(store.get())?.[0] : undefined);
     try {
         const prepared = await preparePhoto(file);
         if (!canvas) {
@@ -320,10 +326,8 @@ async function savePhoto(file, target, canvas) {
         });
         if (!saved) throw new Error('Photo could not be saved. Try again.');
         ui.captureStatus.textContent = '';
-        if (replaces) {
-            stopCamera();
-            reviewShown = true;
-        }
+        if (target === risk || returnToReview) stopCamera();
+        if (returnToReview) reviewShown = true;
         retakeId = undefined;
         void checkSavedPhotos();
     } catch (error) {
@@ -348,20 +352,6 @@ function refinementsFor(item) {
     return null;
 }
 
-async function reviewImage(photo) {
-    const original = await store.getPhoto(photo.id);
-    if (!original) return photo.thumbnail;
-    const image = new Image();
-    image.src = original;
-    await image.decode();
-    const scale = Math.min(1, 1280 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', .9);
-}
-
 function photoContext(record, photo, item) {
     return Object.values(record.observations).filter(note =>
         note.photoId === photo.id || note.fieldCaptureShot === item.id ||
@@ -373,7 +363,7 @@ async function checkPhoto(item, photo, context) {
     const key = 'fieldPhotoReview:' + photo.revision;
     const allowedSubjects = refinementsFor(item);
     try {
-        const source = await reviewImage(photo);
+        const source = await photoReviewImage(store, photo);
         if (!session.ai || !navigator.onLine || store.get().id !== recordId) return;
         const { mediaType, base64Data } = window.parseDataUrl(source);
         const response = await window.sendOpenAIRequest({
@@ -433,15 +423,19 @@ async function checkSavedPhotos(retry = false) {
             for (const photo of photos) {
                 const record = store.get();
                 if (!session.ai || !navigator.onLine || record.id !== recordId) return;
-                if (retaken.has(photo.id) || record.photos[photo.id]?.revision !== photo.revision) continue;
+                if (record.photos[photo.id]?.revision !== photo.revision) continue;
                 const item = subjectFor(photo.fieldCaptureShot);
+                if (item === risk ? currentRiskPhoto(record)?.[0] !== photo.id : retaken.has(photo.id)) continue;
                 const context = photoContext(record, photo, item);
-                const prior = record.notes['fieldPhotoReview:' + photo.revision];
-                if (prior?.version === 2 && prior.subjectId === photo.fieldCaptureShot && prior.context === context && (!prior.failed || !retryFailed)) continue;
+                const prior = item === risk ? riskPhotoReview(record, photo) : record.notes['fieldPhotoReview:' + photo.revision];
+                const currentCheck = item === risk ? prior : prior?.version === 2 &&
+                    prior.subjectId === photo.fieldCaptureShot && prior.context === context ? prior : undefined;
+                if (currentCheck && (!currentCheck.failed || !retryFailed)) continue;
                 aiJobs.add(photo.revision);
                 try {
                     if (reviewShown) renderExceptions(savedPhotos());
-                    await checkPhoto(item, photo, context);
+                    if (item === risk) await checkRiskPhoto(record.id);
+                    else await checkPhoto(item, photo, context);
                 } finally {
                     aiJobs.delete(photo.revision);
                 }
