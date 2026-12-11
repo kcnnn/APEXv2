@@ -57,12 +57,14 @@
                 </div>
                 <p id="captureStatus" role="status"></p>
                 <p id="voiceStatus" role="status"></p>
+                <a id="voiceSetup" hidden></a>
             </div>
             <div class="note-entry">
                 <button id="typeVoiceNote" type="button" aria-controls="voiceFallback" aria-expanded="false">Type a note</button>
                 <form id="voiceFallback" hidden>
                     <label for="voiceText">Field note</label>
-                    <textarea id="voiceText" rows="3" required></textarea>
+                    <textarea id="voiceText" rows="3" required aria-describedby="voiceTextHint"></textarea>
+                    <small id="voiceTextHint">You can also use your keyboard’s microphone.</small>
                     <button type="submit">Save note</button>
                 </form>
             </div>
@@ -111,6 +113,6 @@
     </main>
     <script src="inspection-store.js?v=5"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=14"></script>
+    <script type="module" src="inspection-capture.js?v=15"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

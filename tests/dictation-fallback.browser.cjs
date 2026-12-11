@@ -12,7 +12,12 @@ const { chromium } = require('playwright');
             window.speechFailure = 'not-allowed';
             window.SpeechRecognition = class {
                 start() {
-                    this.onerror({ error: window.speechFailure });
+                    if (window.speechFailure === 'partial') {
+                        const interim = Object.assign([{ transcript: 'Door has a dent.' }], { isFinal: false });
+                        this.onresult({ resultIndex: 0, results: [interim] });
+                    } else {
+                        this.onerror({ error: window.speechFailure });
+                    }
                     this.onend();
                 }
             };
@@ -40,6 +45,19 @@ const { chromium } = require('playwright');
             return audio instanceof Blob && audio.size > 0 && note.location === 'Front elevation';
         });
         assert.equal(localAudio, true);
+        await page.reload();
+        await page.evaluate(() => { window.speechFailure = 'no-speech'; });
+        await start.tap();
+        await page.getByText(/browser returned no speech/).waitFor();
+        await page.getByRole('button', { name: 'Record voice note', exact: true }).waitFor();
+        await page.getByRole('link', { name: 'Set up OpenAI to transcribe' }).waitFor();
+        await page.reload();
+        await page.evaluate(() => { window.speechFailure = 'partial'; });
+        await start.tap();
+        await page.getByText('Review and save the draft transcript below.').waitFor();
+        assert.equal(await page.getByLabel('Field note', { exact: true }).inputValue(), 'Door has a dent.');
+        await page.getByRole('button', { name: 'Save note', exact: true }).tap();
+        await page.locator('#savedFieldNotes').getByText('Door has a dent.', { exact: true }).waitFor();
         let transcriptions = 0;
         await page.route('https://api.openai.com/v1/audio/transcriptions', route => {
             transcriptions++;

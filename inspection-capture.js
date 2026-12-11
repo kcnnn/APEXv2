@@ -117,6 +117,7 @@ function render() {
     ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
     ui.aiReview.checked = session.ai;
     ui.aiVoice.checked = !!session.aiVoice;
+    renderVoiceSetup();
     renderCamera();
     ui.reviewButton.disabled = opening || saving || encoding;
     if (ui.subjects.dataset.loss !== session.loss) {
@@ -625,6 +626,17 @@ function showReview() {
 let recording;
 let transcribing = false;
 let transcriptionRequested = false;
+function renderVoiceSetup() {
+    const pending = Object.values(store.get().observations).some(note => note.audioPending);
+    const configured = window.isAPIKeyConfigured();
+    ui.voiceSetup.hidden = activeItem() === risk || !pending || (session.aiVoice && configured);
+    ui.voiceSetup.href = configured ? '#settings' : 'api-setup.html?return=inspection-capture.html';
+    ui.voiceSetup.textContent = configured ? 'Enable voice transcription' : 'Set up OpenAI to transcribe';
+    ui.voiceSetup.onclick = () => {
+        if (configured) ui.settings.open = true;
+    };
+}
+
 async function transcribeSavedNotes() {
     if (!session.aiVoice || !navigator.onLine || !window.isAPIKeyConfigured()) return;
     transcriptionRequested = true;
@@ -659,6 +671,8 @@ async function transcribeSavedNotes() {
                         session.aiVoice && current.observations[note.id]?.audioKey === note.audioKey) {
                         saveVoiceNote(text.trim(), subjectFor(note.fieldCaptureShot), true, note);
                         ui.voiceStatus.textContent = 'Voice note transcribed and saved.';
+                    } else if (typeof text !== 'string' || !text.trim()) {
+                        ui.voiceStatus.textContent = 'Audio saved, but transcription returned no words. Play it in Review.';
                     }
                 } catch {
                     ui.voiceStatus.textContent = 'Recording saved. Transcription will retry when you reconnect or open Review.';
@@ -667,6 +681,7 @@ async function transcribeSavedNotes() {
         }
     } finally {
         transcribing = false;
+        renderVoiceSetup();
         if (reviewShown) renderPendingVoiceNotes();
     }
 }
@@ -710,6 +725,7 @@ async function recordOfflineVoice(target) {
                 ui.voiceStatus.textContent = session.aiVoice && navigator.onLine && !window.isAPIKeyConfigured()
                     ? 'Voice recording saved. Set up OpenAI to transcribe it.'
                     : 'Voice recording saved on this device.';
+                renderVoiceSetup();
                 if (reviewShown) renderPendingVoiceNotes();
                 void transcribeSavedNotes();
             } catch (error) { ui.voiceStatus.textContent = error.message; }
@@ -816,7 +832,10 @@ function startVoice(button, status, save, onUnavailable) {
     speechError = '';
     speech.lang = 'en-US';
     speech.continuous = true;
+    speech.interimResults = true;
     let transcript = '';
+    let draft = '';
+    let permissionBlocked = false;
     setVoiceState(button, 'active');
     status.textContent = 'Starting microphone…';
     speech.onstart = () => {
@@ -827,35 +846,48 @@ function startVoice(button, status, save, onUnavailable) {
         }
     };
     speech.onresult = event => {
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-            if (event.results[i].isFinal) transcript += ' ' + event.results[i][0].transcript;
-        }
+        const results = Array.from(event.results);
+        const finalText = results.filter(result => result.isFinal).map(result => result[0].transcript).join(' ').trim();
+        const partialText = results.map(result => result[0].transcript).join(' ').trim();
+        if (finalText) transcript = finalText;
+        if (partialText) draft = partialText;
     };
     speech.onerror = event => {
-        if (event.error === 'no-speech' || (event.error === 'aborted' && stopRequested)) return;
+        if (event.error === 'aborted' && stopRequested) return;
+        permissionBlocked = event.error === 'not-allowed';
         const errors = {
+            'no-speech': 'The browser returned no speech.',
             'not-allowed': 'The browser blocked microphone or speech access. Allow microphone access for this site, then retry.',
             'service-not-allowed': 'This browser blocked live speech recognition.',
             network: 'The browser’s speech service couldn’t connect.',
             'audio-capture': 'The browser couldn’t access the microphone. Check site permissions and try again.',
             'language-not-supported': 'The browser doesn’t support live recognition for this language.'
         };
-        const localFallback = button === ui.voice && offlineRecordingAvailable() && event.error !== 'not-allowed';
-        if (localFallback) preferLocalRecording = true;
-        speechError = (errors[event.error] || 'The browser stopped live dictation.') +
-            (localFallback ? ' Tap Record voice note to save audio on this device.' : '');
-        if (!localFallback) onUnavailable?.();
+        speechError = errors[event.error] || 'The browser stopped live dictation.';
     };
     speech.onend = () => {
         if (recognition !== speech) return;
         clearTimeout(speechStopTimer);
         recognition = undefined;
         voiceButton = undefined;
-        setVoiceState(button, 'idle');
-        status.textContent = speechError || 'No speech recorded. Tap start to try again.';
-        if (transcript.trim()) {
-            try { save(transcript.trim()); }
+        if (transcript) {
+            setVoiceState(button, 'idle');
+            try { save(transcript); }
             catch (error) { status.textContent = error.message; }
+            return;
+        }
+        if (button === ui.voice && offlineRecordingAvailable() && !permissionBlocked) preferLocalRecording = true;
+        setVoiceState(button, 'idle');
+        if (draft) {
+            onUnavailable?.();
+            const editor = button === ui.openingVoice ? ui.openingText : ui.voiceText;
+            editor.value = [editor.value.trim(), draft].filter(Boolean).join(' ');
+            status.textContent = 'Review and save the draft transcript below.';
+        } else {
+            const localFallback = button === ui.voice && preferLocalRecording && !permissionBlocked;
+            status.textContent = (speechError || 'The browser returned no speech.') +
+                (localFallback ? ' Tap Record voice note to save audio on this device.' : '');
+            if (!localFallback) onUnavailable?.();
         }
     };
     try { speech.start(); }
