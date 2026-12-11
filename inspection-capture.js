@@ -77,8 +77,20 @@ function countTap() {
     catch (error) { ui.captureStatus.textContent = error.message; }
 }
 
+function renderCamera() {
+    ui.captureDock.toggleAttribute('data-live', !!stream);
+    ui.cameraPanel.hidden = !stream;
+    ui.shutterActions.hidden = !stream;
+    ui.openCamera.hidden = !!stream;
+    ui.openCamera.disabled = opening || saving;
+    ui.cameraTarget.textContent = photoLabel(activeItem());
+    ui.shutter.disabled = saving || encoding || !ui.preview.videoWidth;
+    ui.closeCamera.disabled = saving || encoding;
+    ui.addPhoto.disabled = opening || saving || encoding;
+    ui.deviceCamera.disabled = ui.addPhoto.disabled;
+}
+
 function render() {
-    const subjects = items();
     const photos = savedPhotos();
     const counts = new Map();
     for (const photo of photos) counts.set(photo.fieldCaptureShot, (counts.get(photo.fieldCaptureShot) || 0) + 1);
@@ -92,45 +104,43 @@ function render() {
     ui.aiReview.checked = session.ai;
     ui.aiVoice.checked = !!session.aiVoice;
     ui.captureTitle.textContent = session.loss ? lossNames[session.loss] + ' capture' : 'Field capture';
-    ui.openCamera.hidden = !!stream;
-    ui.openCamera.disabled = opening || saving;
-    ui.cameraTarget.textContent = photoLabel(activeItem());
-    ui.shutter.disabled = saving || encoding || !ui.preview.videoWidth || !activeItem();
-    ui.closeCamera.disabled = saving || encoding;
-    ui.addPhoto.disabled = opening || saving || encoding || !activeItem();
-    ui.deviceCamera.disabled = ui.addPhoto.disabled;
+    renderCamera();
     ui.reviewButton.disabled = opening || saving || encoding;
-    const subjectButton = item => {
-        const li = document.createElement('li');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.shot = item.id;
-        button.textContent = item.label;
+    if (ui.subjects.dataset.loss !== session.loss) {
+        ui.subjects.dataset.loss = session.loss;
+        const groups = session.loss === 'hail' ? hailGroups : [['Photo labels', items()]];
+        ui.subjects.replaceChildren(...groups.map(([heading, group]) => {
+            const section = document.createElement('section');
+            const title = document.createElement('h2');
+            title.textContent = heading;
+            const list = document.createElement('ul');
+            for (const item of group) {
+                const li = document.createElement('li');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.dataset.shot = item.id;
+                button.textContent = item.label;
+                button.append(document.createElement('span'));
+                button.onclick = () => selectShot(item);
+                li.append(button);
+                list.append(li);
+            }
+            section.append(title, list);
+            return section;
+        }));
+    }
+    for (const button of ui.subjects.querySelectorAll('button[data-shot]')) {
+        const active = activeItem().id === button.dataset.shot;
+        const count = counts.get(button.dataset.shot);
         button.disabled = opening || saving || encoding;
-        button.setAttribute('aria-pressed', String(activeItem().id === item.id));
-        const count = counts.get(item.id);
-        if (count) {
-            const status = document.createElement('span');
-            status.textContent = count + (count === 1 ? ' photo' : ' photos');
-            button.append(status);
-        }
-        button.onclick = () => selectShot(item);
-        li.append(button);
-        return li;
-    };
-    const groups = session.loss === 'hail' ? hailGroups : [['Photo labels', subjects]];
-    ui.subjects.replaceChildren(...groups.map(([heading, group]) => {
-        const section = document.createElement('section');
-        const title = document.createElement('h2');
-        title.textContent = heading;
-        const list = document.createElement('ul');
-        list.append(...group.map(subjectButton));
-        section.append(title, list);
-        return section;
-    }));
+        button.setAttribute('aria-pressed', String(active));
+        const countLabel = button.querySelector('span');
+        countLabel.hidden = !count;
+        countLabel.textContent = count ? count + (count === 1 ? ' photo' : ' photos') : '';
+    }
     ui.connectionStatus.textContent = navigator.onLine ? '' : 'Offline · Photos and notes save on this device.';
     ui.voice.disabled = ui.voice.hasAttribute('data-finishing') || (!SpeechRecognition && !offlineRecordingAvailable());
-    ui.voiceFallback.hidden = navigator.onLine && !!SpeechRecognition && !voiceUnavailable;
+
     if (reviewShown) {
         renderExceptions(photos);
         renderOrganizer(photos);
@@ -243,8 +253,7 @@ function stopCamera() {
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
     ui.preview.srcObject = null;
-    ui.cameraPanel.hidden = true;
-    ui.openCamera.hidden = false;
+    renderCamera();
 }
 
 async function selectShot(item, photoId) {
@@ -256,10 +265,7 @@ async function selectShot(item, photoId) {
     ui.captureStatus.textContent = '';
     ui.deviceCamera.hidden = true;
     render();
-    if (stream) {
-        ui.shutter.focus();
-        return;
-    }
+    if (stream) return;
     if (!navigator.mediaDevices?.getUserMedia) {
         openPicker(ui.nativePhoto);
         return;
@@ -269,8 +275,11 @@ async function selectShot(item, photoId) {
     try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
         ui.preview.srcObject = stream;
-        ui.cameraPanel.hidden = false;
-        ui.cameraPanel.scrollIntoView({ block: 'nearest' });
+        renderCamera();
+        const dock = ui.captureDock.getBoundingClientRect();
+        if (dock.top < 0 || dock.bottom > window.innerHeight) {
+            ui.captureDock.scrollIntoView({ block: 'start' });
+        }
     } catch {
         ui.deviceCamera.hidden = false;
         ui.captureStatus.textContent = 'Live camera unavailable. Use the device camera or add a photo.';
@@ -532,7 +541,7 @@ async function recordOfflineVoice(target) {
         recorder.onerror = () => {
             job.failed = true;
             ui.voiceStatus.textContent = 'Could not record audio. You can enter a note below.';
-            ui.voiceFallback.hidden = false;
+            showVoiceFallback();
         };
         recorder.start();
         job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
@@ -542,7 +551,7 @@ async function recordOfflineVoice(target) {
         recording = undefined;
         setVoiceState(ui.voice, 'idle');
         ui.voiceStatus.textContent = 'Could not record audio. You can enter a note below.';
-        ui.voiceFallback.hidden = false;
+        showVoiceFallback();
     }
 }
 
@@ -610,7 +619,6 @@ function saveOpeningNote(transcript, dictated = true) {
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const offlineRecordingAvailable = () => !!(window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
-let voiceUnavailable = false;
 function setVoiceState(button, state) {
     const start = button === ui.openingVoice ? 'Start dictation' : 'Start voice note';
     const stop = button === ui.openingVoice ? 'Stop dictation' : 'Stop voice note';
@@ -718,9 +726,24 @@ function bindDictation(button, status, save, onUnavailable) {
 
 ui.claimAddress.textContent = initial.property?.address || '';
 ui.openingTranscript.textContent = session.openingDraft || '';
-const showOpeningFallback = () => {
+function showOpeningFallback() {
     ui.openingFallback.hidden = false;
+    ui.typeOpeningNote.setAttribute('aria-expanded', 'true');
     if (!ui.openingText.value) ui.openingText.value = session.openingDraft || '';
+}
+function showVoiceFallback() {
+    ui.voiceFallback.hidden = false;
+    ui.typeVoiceNote.setAttribute('aria-expanded', 'true');
+}
+ui.typeOpeningNote.onclick = () => {
+    showOpeningFallback();
+    ui.openingText.focus();
+};
+ui.typeVoiceNote.onclick = () => {
+    const wasHidden = ui.voiceFallback.hidden;
+    ui.voiceFallback.hidden = !wasHidden;
+    ui.typeVoiceNote.setAttribute('aria-expanded', String(wasHidden));
+    if (wasHidden) ui.voiceText.focus();
 };
 bindDictation(ui.openingVoice, ui.openingStatus, () => saveOpeningNote, showOpeningFallback);
 if (!navigator.onLine) showOpeningFallback();
@@ -730,10 +753,7 @@ bindDictation(ui.voice, ui.voiceStatus, () => {
         saveVoiceNote(transcript, target);
         ui.voiceStatus.textContent = 'Voice note saved.';
     };
-}, () => {
-    voiceUnavailable = true;
-    ui.voiceFallback.hidden = false;
-});
+}, showVoiceFallback);
 ui.voiceFallback.onsubmit = event => {
     event.preventDefault();
     const note = ui.voiceText.value.trim();
@@ -741,6 +761,9 @@ ui.voiceFallback.onsubmit = event => {
     try {
         saveVoiceNote(note, activeItem(), false);
         ui.voiceText.value = '';
+        ui.voiceFallback.hidden = true;
+        ui.typeVoiceNote.setAttribute('aria-expanded', 'false');
+        ui.typeVoiceNote.focus({ preventScroll: true });
         ui.voiceStatus.textContent = 'Note saved on this device.';
     } catch (error) { ui.voiceStatus.textContent = error.message; }
 };

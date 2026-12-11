@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=4">
+    <link rel="stylesheet" href="inspection-capture.css?v=5">
 </head>
 <body>
     <main>
@@ -17,7 +17,10 @@
             <p id="claimAddress"></p>
             <p>Say why you’re here and what kind of loss was reported.</p>
             <p class="example">“I’m here to inspect reported hail damage to the roof.”</p>
-            <button id="openingVoice" class="primary" type="button">Start dictation</button>
+            <div class="opening-actions">
+                <button id="openingVoice" class="primary" type="button">Start dictation</button>
+                <button id="typeOpeningNote" type="button" aria-controls="openingFallback" aria-expanded="false">Type opening note</button>
+            </div>
             <p id="openingStatus" role="status"></p>
             <p id="openingTranscript"></p>
             <form id="openingFallback" hidden>
@@ -33,26 +36,37 @@
             </div>
             <p><strong id="progressText" aria-live="polite"></strong></p>
             <p id="connectionStatus" role="status"></p>
-            <button id="openCamera" class="primary" type="button">Open camera</button>
-            <div id="cameraPanel" hidden>
-                <video id="preview" autoplay muted playsinline aria-label="Camera preview"></video>
-                <strong id="cameraTarget"></strong>
-                <button id="shutter" class="shutter" type="button" disabled>Take photo</button>
-                <button id="closeCamera" type="button">Close camera</button>
+            <div class="capture-dock" id="captureDock">
+                <div class="camera-stage">
+                    <div id="cameraPanel" hidden>
+                        <video id="preview" autoplay muted playsinline aria-label="Camera preview"></video>
+                    </div>
+                    <div class="camera-actions">
+                        <strong id="cameraTarget"></strong>
+                        <button id="openCamera" class="primary" type="button">Open camera</button>
+                        <div id="shutterActions" class="shutter-actions" hidden>
+                            <button id="shutter" class="shutter" type="button" disabled>Take photo</button>
+                            <button id="closeCamera" type="button">Close camera</button>
+                        </div>
+                        <div class="capture-controls">
+                            <button id="voice" type="button">Start voice note</button>
+                            <button id="addPhoto" type="button">Add photo</button>
+                            <button id="deviceCamera" type="button" hidden>Device camera</button>
+                        </div>
+                    </div>
+                </div>
+                <p id="captureStatus" role="status"></p>
+                <p id="voiceStatus" role="status"></p>
             </div>
-            <p id="captureStatus" role="status"></p>
+            <div class="note-entry">
+                <button id="typeVoiceNote" type="button" aria-controls="voiceFallback" aria-expanded="false">Type a note</button>
+                <form id="voiceFallback" hidden>
+                    <label for="voiceText">Field note</label>
+                    <textarea id="voiceText" rows="3" required></textarea>
+                    <button type="submit">Save note</button>
+                </form>
+            </div>
             <div id="subjects" aria-label="Photo locations"></div>
-            <div class="capture-controls">
-                <button id="voice" type="button">Start voice note</button>
-                <button id="deviceCamera" type="button" hidden>Device camera</button>
-                <button id="addPhoto" type="button">Add photo</button>
-            </div>
-            <p id="voiceStatus" role="status"></p>
-            <form id="voiceFallback" hidden>
-                <label for="voiceText">Field note</label>
-                <textarea id="voiceText" rows="2" required></textarea>
-                <button type="submit">Save note</button>
-            </form>
             <input id="nativePhoto" type="file" accept="image/*" capture="environment" hidden>
             <input id="filePhoto" type="file" accept="image/*,.heic,.heif" hidden>
         </section>
@@ -84,6 +98,6 @@
     </main>
     <script src="inspection-store.js?v=5"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=6"></script>
+    <script type="module" src="inspection-capture.js?v=7"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

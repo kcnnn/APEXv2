@@ -5,8 +5,13 @@
     accent-color: #a71320;
 }
 body { margin: 0; }
-main { max-width: 38rem; margin: auto; padding: 1rem 1rem 3rem; }
-header, .capture-heading, .capture-controls {
+main {
+    max-width: 38rem;
+    margin: auto;
+    padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+        max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
+header, .capture-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -19,7 +24,7 @@ a { color: #8f1622; }
 h1 { font-size: clamp(1.5rem, 5vw, 2.25rem); }
 h2 { font-size: 1.2rem; }
 button, textarea {
-    min-height: 44px;
+    min-height: 48px;
     padding: .55rem .85rem;
     border: 1px solid #b7b7b3;
     border-radius: .55rem;
@@ -35,17 +40,55 @@ ul { list-style: none; padding: 0; display: grid; gap: .4rem; }
 ul button { width: 100%; text-align: left; }
 #subjects button[aria-pressed="true"] { border-color: #a71320; box-shadow: inset 3px 0 #a71320; font-weight: 700; }
 #subjects button span { float: right; color: #4d5155; }
-#cameraPanel { background: #202225; color: white; border-radius: .75rem; padding: .75rem; }
-video { display: block; width: 100%; max-height: 35vh; background: #111; }
-#cameraTarget { display: block; margin: .6rem 0; }
+.capture-dock {
+    padding: .5rem;
+    background: #ecece8;
+    border: 1px solid #d5d5d2;
+    border-radius: .8rem;
+    overflow-anchor: none;
+}
+#capture:not(:has(textarea:focus)) .capture-dock[data-live] {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 2;
+}
+.camera-stage, .camera-actions { display: grid; gap: .4rem; min-width: 0; }
+#cameraPanel { overflow: hidden; border-radius: .5rem; background: #141516; }
+#preview {
+    display: block;
+    width: 100%;
+    height: clamp(8rem, 33vh, 19rem);
+    height: clamp(8rem, 33svh, 19rem);
+    object-fit: contain;
+}
+#cameraTarget { min-height: 1.5em; overflow-wrap: anywhere; }
+.capture-controls, .shutter-actions:not([hidden]), .opening-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .4rem;
+}
 .shutter { min-height: 54px; font-weight: 700; }
-#closeCamera { color: #232528; }
-.capture-controls { position: sticky; bottom: 0; background: #f7f7f5; padding: .5rem 0; }
-.capture-controls button { flex: 1; }
+#deviceCamera { grid-column: 1 / -1; }
+#voice, #openingVoice { min-width: 0; }
+#captureStatus, #voiceStatus { margin: .3rem 0 0; font-size: .9rem; }
+#voiceStatus { display: block; min-height: 1.35em; }
+.note-entry { margin: .75rem 0; }
+.note-entry form, #openingFallback { margin-top: .65rem; }
+textarea { box-sizing: border-box; width: 100%; font-size: 16px; resize: vertical; scroll-margin-block: 1rem; }
+@media (orientation: landscape) and (max-height: 600px) {
+    main { max-width: 55rem; }
+    .capture-dock[data-live] .camera-stage { grid-template-columns: minmax(0, 1.3fr) minmax(15rem, 1fr); align-items: start; }
+    #preview { height: clamp(8rem, 39vh, 14rem); height: clamp(8rem, 39svh, 14rem); }
+}
+@media (orientation: landscape) and (max-height: 600px) and (max-width: 520px) {
+    .capture-dock[data-live] .camera-stage { grid-template-columns: minmax(0, 1fr); }
+    #preview { height: 6rem; }
+}
 #voice, #openingVoice { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 details { margin-top: 1.5rem; }
 details :is(label, a) { display: block; margin: .65rem 0; }
 p:empty { display: none; }
+#voiceStatus:empty { display: block; }
 #exceptions button { display: grid; gap: .2rem; }
 #exceptions small { color: #4d5155; }
 
