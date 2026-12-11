@@ -40,6 +40,24 @@ const { chromium } = require('playwright');
             return audio instanceof Blob && audio.size > 0 && note.location === 'Front elevation';
         });
         assert.equal(localAudio, true);
+        let transcriptions = 0;
+        await page.route('https://api.openai.com/v1/audio/transcriptions', route => {
+            transcriptions++;
+            return route.fulfill({ json: { text: 'Front elevation. Downspout is aluminum and painted.' } });
+        });
+        await page.evaluate(() => {
+            localStorage.setItem('chatgpt_api_key', 'sk-test');
+            const previous = InspectionStore.get().notes.fieldCapture;
+            InspectionStore.note('fieldCapture', { ...previous, aiVoice: true });
+        });
+        await page.reload();
+        await page.locator('#savedFieldNotes').getByText(/Downspout is aluminum and painted/).waitFor();
+        await page.getByRole('button', { name: 'Start voice note', exact: true }).tap();
+        await page.getByText('Recording on this device…').waitFor();
+        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+        await page.waitForFunction(() => Object.values(InspectionStore.get().observations)
+            .filter(note => note.audioKey && note.details.includes('aluminum and painted')).length === 2);
+        assert.equal(transcriptions, 2);
         console.log('Microphone denial is distinguished from a speech-service failure, and local recording works.');
     } finally {
         await browser.close();

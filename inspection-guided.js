@@ -1,3 +1,4 @@
+import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -417,26 +418,6 @@ async function inspectPhoto(id, photo, signal) {
     return result;
 }
 
-async function elevationEdgeImages(image) {
-    if (!window.createImageBitmap) return [];
-    const bitmap = await createImageBitmap(await (await fetch(image)).blob());
-    try {
-        const width = Math.ceil(bitmap.width * .42);
-        const scale = Math.min(1, 1600 / bitmap.height);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(width * scale));
-        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-        const context = canvas.getContext('2d');
-        return [0, bitmap.width - width].map(left => {
-            context.drawImage(bitmap, left, 0, width, bitmap.height, 0, 0, canvas.width, canvas.height);
-            return { type: 'image', source: { type: 'base64', media_type: 'image/jpeg',
-                data: canvas.toDataURL('image/jpeg', .9).split(',')[1] } };
-        });
-    } finally {
-        bitmap.close();
-    }
-}
-
 async function scanForDownspout(id, photo, signal) {
     const key = `${id}:${photo.revision || photo.capturedAt}`;
     if (downspoutScans.has(key)) return downspoutScans.get(key);
@@ -575,11 +556,10 @@ async function runCheck(snapshot, signal) {
             damage: 'Record the downspout’s condition.'
         };
         const missingFields = new Set(result.downspoutMissingNoteFields);
-        const materialRecorded = /\bdown[ -]?spouts?\b(?:\s+(?:is|are|painted|unpainted|made|of|from|an?|material|unknown)){0,6}\s+(?:alumin(?:um|ium)|plastic|pvc|vinyl|steel|copper|other|unknown)\b|\b(?:alumin(?:um|ium)|plastic|pvc|vinyl|steel|copper)\s+down[ -]?spouts?\b/i.test(snapshot.transcript);
-        if (materialRecorded) missingFields.delete('material');
+        if (downspoutMaterialRecorded(snapshot.transcript)) missingFields.delete('material');
         else missingFields.add('material');
         const paintRecorded = assessments.some(photo => photo.downspoutVisible && typeof photo.downspoutPainted === 'boolean') ||
-            /\bdown[ -]?spouts?\b[^.!?;\n]{0,30}\b(?:painted|unpainted|paint finish unknown)\b/i.test(snapshot.transcript);
+            downspoutPaintRecorded(snapshot.transcript);
         if (paintRecorded) missingFields.delete('paint');
         else missingFields.add('paint');
 

@@ -19,11 +19,13 @@ const { chromium } = require('playwright');
             };
         }, transcript);
         const requests = [];
+        const elevationImageCounts = [];
         await page.route('https://api.openai.com/v1/responses', route => {
             const { instructions, input } = route.request().postDataJSON();
             assert.match(instructions, /tape or ruler and both measurement endpoints are legible/);
             const evidence = JSON.parse(input[0].content[1].text);
             requests.push(evidence);
+            elevationImageCounts.push(input[0].content.filter(block => block.type === 'input_image').length);
             const text = JSON.stringify({
                 issue: '', view: 'Close-up', subject: 'Downspout', downspoutVisible: true,
                 downspoutSizeInches: evidence.capturePurpose === 'measurement' ? 2.5 : null,
@@ -43,12 +45,16 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Open camera' }).click();
         await shutter.click();
         await measurement.waitFor();
+        await page.getByText('Note the downspout material (aluminum, plastic, steel, or other) and whether it is painted.', { exact: true }).waitFor();
+        assert.equal(elevationImageCounts[0], 3);
 
         await page.getByRole('button', { name: 'Front elevation', exact: true }).click();
         await page.getByRole('button', { name: 'Start voice note' }).click();
         await page.getByRole('button', { name: 'Stop voice note' }).click();
         const damage = page.getByRole('button', { name: 'Take a close-up of the mechanical damage at the bottom right corner of the door.' });
         await page.locator('#savedFieldNotes').getByText(transcript, { exact: true }).waitFor();
+        assert.equal(await page.getByText(/Note the downspout material/).count(), 0);
+        assert.equal(await page.getByText('Note whether the downspout is painted.', { exact: true }).count(), 0);
         await damage.waitFor();
         await measurement.waitFor();
         await page.reload();

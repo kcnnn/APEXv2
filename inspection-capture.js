@@ -1,3 +1,4 @@
+import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
@@ -59,7 +60,7 @@ let retakeId;
 let activeFollowup;
 let lastFieldNoteId;
 let activeLocationGroup;
-const photoCheckVersion = 3;
+const photoCheckVersion = 4;
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
     : [risk, lossDetail, ...(subjectsByLoss[session.loss] || [])];
@@ -209,8 +210,18 @@ function fieldFollowups(item, record, photos) {
     ).map(target => ({ item, kind: 'damage', target, text: `Take a close-up of the ${target}.` }));
     const downspoutVisible = checks.some(check => check.downspoutVisible);
     const measured = checks.some(check => Number.isFinite(check.downspoutSizeInches));
-    if (item.elevationKey && !measured && !awaitingReview('measurement') && (downspoutVisible || notesMentionDownspout(context))) {
-        tasks.push({ item, kind: 'measurement', text: 'Photograph the downspout with a readable tape measure.' });
+    if (item.elevationKey && (downspoutVisible || notesMentionDownspout(context))) {
+        if (!measured && !awaitingReview('measurement')) {
+            tasks.push({ item, kind: 'measurement', text: 'Photograph the downspout with a readable tape measure.' });
+        }
+        const needsMaterial = !downspoutMaterialRecorded(context);
+        const needsPaint = !downspoutPaintRecorded(context);
+        if (needsMaterial || needsPaint) {
+            const text = needsMaterial
+                ? 'Note the downspout material (aluminum, plastic, steel, or other)' + (needsPaint ? ' and whether it is painted.' : '.')
+                : 'Note whether the downspout is painted.';
+            tasks.push({ item, kind: 'note', text });
+        }
     }
     return tasks;
 }
@@ -232,15 +243,21 @@ function renderFieldEvidence() {
         container.hidden = !tasks.length;
         container.querySelector('ul').replaceChildren(...tasks.map(task => {
             const li = document.createElement('li');
+            const text = container === ui.reviewFollowups ? task.item.label + ' · ' + task.text : task.text;
+            if (task.kind === 'note') {
+                li.textContent = text;
+                return li;
+            }
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = container === ui.reviewFollowups ? task.item.label + ' · ' + task.text : task.text;
+            button.textContent = text;
             button.disabled = opening || saving || encoding;
             button.onclick = () => selectShot(task.item, undefined, task);
             li.append(button);
             return li;
         }));
     };
+    renderPhotoCheckStatus(record, photos, item);
     const tasks = item === risk ? [] : fieldFollowups(item, record, photos).filter(task =>
         !(stream && activeFollowup?.text === task.text));
     renderTasks(ui.fieldFollowups, tasks);
@@ -248,6 +265,25 @@ function renderFieldEvidence() {
         renderTasks(ui.reviewFollowups, items().filter(item => item !== risk)
             .flatMap(subject => fieldFollowups(subject, record, photos)));
     }
+}
+
+function renderPhotoCheckStatus(record, photos, item) {
+    const current = photos.filter(photo => photo.fieldCaptureShot === item.id);
+    ui.photoCheckStatus.hidden = true;
+    if (item === risk || !current.length) return;
+    const configured = window.isAPIKeyConfigured();
+    const failed = current.some(photo => {
+        const check = record.notes['fieldPhotoReview:' + photo.revision];
+        return check?.version === photoCheckVersion && check.subjectId === item.id && check.failed;
+    });
+    if (session.ai && configured && !failed) return;
+    ui.photoCheckStatus.hidden = false;
+    ui.photoCheckStatus.textContent = !configured ? 'Set up OpenAI for photo checks'
+        : !session.ai ? 'Turn on photo checks' : 'Photo checks need attention';
+    ui.photoCheckStatus.href = configured ? '#settings' : 'api-setup.html?return=inspection-capture.html';
+    ui.photoCheckStatus.onclick = () => {
+        if (configured) ui.settings.open = true;
+    };
 }
 
 function renderExceptions(photos) {
@@ -479,15 +515,17 @@ async function checkPhoto(item, photo, context) {
         const source = await photoReviewImage(store, photo);
         if (!session.ai || !navigator.onLine || store.get().id !== recordId) return;
         const { mediaType, base64Data } = window.parseDataUrl(source);
+        const edges = item.elevationKey && !photo.fieldCaptureTask
+            ? await store.getPhoto(photo.id).then(original => elevationEdgeImages(original || source)).catch(() => []) : [];
         const response = await window.sendOpenAIRequest({
             apiKey: window.getAPIKey(), signal: AbortSignal.timeout(30000),
             payload: {
                 model: 'gpt-4.1', max_tokens: 160,
-                system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. Also return downspoutVisible as a boolean, including when a clearly identifiable drain pipe or elbow appears at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.',
+                system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. For elevation photos, the first image is the entire photo. Additional images are enlarged left and right edge crops of that exact photo. Follow both wall edges from the eaves to the ground to find painted or partly obscured drainpipes and elbows. Distinguish them from corner trim, conduit, and shadows. Return downspoutVisible true for a clearly identifiable segment, even at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.',
                 messages: [{ role: 'user', content: [
                     { type: 'text', text: 'Expected subject: ' + item.label },
                     { type: 'text', text: JSON.stringify({ location: photoLabel(item), allowedSubjects, inspectorNotes: context, reportedDamage, capturePurpose: photo.fieldCaptureTask || '' }) },
-                    { type: 'image', source: { media_type: mediaType, data: base64Data } }
+                    { type: 'image', source: { media_type: mediaType, data: base64Data } }, ...edges
                 ] }]
             }
         });
@@ -587,31 +625,46 @@ function showReview() {
 
 let recording;
 let transcribing = false;
+let transcriptionRequested = false;
 async function transcribeSavedNotes() {
-    if (transcribing || !session.aiVoice || !navigator.onLine || !window.isAPIKeyConfigured()) return;
+    if (!session.aiVoice || !navigator.onLine || !window.isAPIKeyConfigured()) return;
+    transcriptionRequested = true;
+    if (transcribing) return;
     transcribing = true;
     try {
-        for (const note of Object.values(store.get().observations).filter(note => note.audioPending)) {
-            if (!session.aiVoice || !navigator.onLine || store.get().id !== recordId) break;
-            try {
-                const audio = await store.readStoredAsset(note.audioKey);
-                if (!audio || !session.aiVoice || !navigator.onLine || store.get().id !== recordId) continue;
-                const body = new FormData();
-                const extension = audio.type.includes('mp4') ? 'mp4' : audio.type.includes('ogg') ? 'ogg' : audio.type.includes('aac') ? 'aac' : 'webm';
-                body.set('file', audio, 'field-note.' + extension);
-                body.set('model', 'gpt-4o-mini-transcribe');
-                const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-                    method: 'POST', body, signal: AbortSignal.timeout(30000),
-                    headers: { Authorization: 'Bearer ' + window.getAPIKey() }
-                });
-                if (!response.ok) continue;
-                const { text } = await response.json();
-                const current = store.get();
-                if (typeof text === 'string' && text.trim() && current.id === recordId &&
-                    session.aiVoice && current.observations[note.id]?.audioKey === note.audioKey) {
-                    saveVoiceNote(text.trim(), subjectFor(note.fieldCaptureShot), true, note);
+        while (transcriptionRequested && session.aiVoice && navigator.onLine) {
+            transcriptionRequested = false;
+            for (const note of Object.values(store.get().observations).filter(note => note.audioPending)) {
+                if (!session.aiVoice || !navigator.onLine || store.get().id !== recordId) break;
+                try {
+                    const audio = await store.readStoredAsset(note.audioKey);
+                    if (!audio || !session.aiVoice || !navigator.onLine || store.get().id !== recordId) continue;
+                    const body = new FormData();
+                    const extension = audio.type.includes('mp4') ? 'mp4' : audio.type.includes('ogg') ? 'ogg' : audio.type.includes('aac') ? 'aac' : 'webm';
+                    body.set('file', audio, 'field-note.' + extension);
+                    body.set('model', 'gpt-4o-mini-transcribe');
+                    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+                        method: 'POST', body, signal: AbortSignal.timeout(30000),
+                        headers: { Authorization: 'Bearer ' + window.getAPIKey() }
+                    });
+                    if (!response.ok) {
+                        ui.voiceStatus.textContent = response.status === 401
+                            ? 'Recording saved. OpenAI rejected the transcription key.'
+                            : response.status === 429 ? 'Recording saved. OpenAI is limiting transcription requests.'
+                                : 'Recording saved. Transcription could not finish. Check OpenAI settings.';
+                        continue;
+                    }
+                    const { text } = await response.json();
+                    const current = store.get();
+                    if (typeof text === 'string' && text.trim() && current.id === recordId &&
+                        session.aiVoice && current.observations[note.id]?.audioKey === note.audioKey) {
+                        saveVoiceNote(text.trim(), subjectFor(note.fieldCaptureShot), true, note);
+                        ui.voiceStatus.textContent = 'Voice note transcribed and saved.';
+                    }
+                } catch {
+                    ui.voiceStatus.textContent = 'Recording saved. Transcription will retry when you reconnect or open Review.';
                 }
-            } catch { /* Keep the local recording available for another attempt. */ }
+            }
         }
     } finally {
         transcribing = false;
@@ -655,7 +708,9 @@ async function recordOfflineVoice(target) {
                     section: target.section, location: target.label, elevationKey: target.elevationKey,
                     fieldCaptureShot: target.id, details: '', dictated: true
                 }, audio);
-                ui.voiceStatus.textContent = 'Voice recording saved on this device.';
+                ui.voiceStatus.textContent = session.aiVoice && navigator.onLine && !window.isAPIKeyConfigured()
+                    ? 'Voice recording saved. Set up OpenAI to transcribe it.'
+                    : 'Voice recording saved on this device.';
                 if (reviewShown) renderPendingVoiceNotes();
                 void transcribeSavedNotes();
             } catch (error) { ui.voiceStatus.textContent = error.message; }
@@ -858,7 +913,8 @@ function bindDictation(button, status, save, onUnavailable) {
             return;
         }
         countTap();
-        if (button === ui.voice && (!navigator.onLine || preferLocalRecording || !SpeechRecognition) && offlineRecordingAvailable()) {
+        if (button === ui.voice && offlineRecordingAvailable() &&
+            (session.aiVoice || !navigator.onLine || preferLocalRecording || !SpeechRecognition)) {
             void recordOfflineVoice(activeItem());
             return;
         }
