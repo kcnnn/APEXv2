@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Field capture | APEX</title>
+    <link rel="stylesheet" href="inspection-capture.css">
+</head>
+<body>
+    <main>
+        <header>
+            <a href="index.html" class="brand">APEX<span>.</span></a>
+            <a href="inspection-workspace.html">Detailed workspace</a>
+        </header>
+        <section id="setup">
+            <h1>Start field capture</h1>
+            <p id="claimAddress"></p>
+            <form id="lossForm">
+                <label for="lossType">Loss type</label>
+                <select id="lossType" required>
+                    <option value="">Select loss type</option>
+                    <option value="hail">Hail</option>
+                    <option value="wind">Wind</option>
+                    <option value="water">Water</option>
+                    <option value="other">Other</option>
+                </select>
+                <button class="primary" type="submit">Open checklist</button>
+            </form>
+        </section>
+        <section id="capture" hidden>
+            <div class="capture-heading">
+                <h1 id="captureTitle">Field capture</h1>
+                <button id="reviewButton" type="button">Review</button>
+            </div>
+            <div class="progress">
+                <strong id="progressText" aria-live="polite"></strong>
+                <progress id="progressBar" aria-label="Capture progress"></progress>
+            </div>
+            <div id="cameraPanel" hidden>
+                <video id="preview" autoplay muted playsinline aria-label="Camera preview"></video>
+                <strong id="cameraTarget"></strong>
+                <button id="shutter" class="shutter" type="button" disabled>Take photo</button>
+                <button id="closeCamera" type="button">Close camera</button>
+            </div>
+            <p id="captureStatus" role="status"></p>
+            <p id="nextShot" aria-live="polite"></p>
+            <ol id="checklist" aria-label="Photo checklist"></ol>
+            <div class="capture-controls">
+                <button id="voice" type="button">Hold to talk</button>
+                <button id="deviceCamera" type="button" hidden>Device camera</button>
+                <button id="addPhoto" type="button">Add photo</button>
+            </div>
+            <p id="voiceStatus" role="status"></p>
+            <input id="nativePhoto" type="file" accept="image/*" capture="environment" hidden>
+            <input id="filePhoto" type="file" accept="image/*,.heic,.heif" hidden>
+        </section>
+        <section id="review" hidden>
+            <div class="capture-heading">
+                <h1>Field review</h1>
+                <button id="backButton" type="button">Back to capture</button>
+            </div>
+            <p id="reviewProgress"></p>
+            <p id="tapCount"></p>
+            <h2 id="exceptionCount" aria-live="polite"></h2>
+            <ul id="exceptions"></ul>
+            <p id="reviewStatus" role="status"></p>
+            <a href="inspection-review.html">Open inspection record</a>
+        </section>
+        <details id="settings">
+            <summary>Background review settings</summary>
+            <label><input id="aiReview" type="checkbox"> Send checklist photos to OpenAI to check their labels and quality</label>
+            <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
+        </details>
+    </main>
+    <script src="inspection-store.js?v=4"></script>
+    <script src="api-config.js?v=9"></script>
+    <script type="module" src="inspection-capture.js"></script>
+</body>
+</html>

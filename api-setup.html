@@ -125,6 +125,7 @@
         
         function setupDestination() {
             const input = new URLSearchParams(location.search);
+            if (input.get('return') === 'inspection-capture.html') return 'inspection-capture.html';
             const requested = new URLSearchParams();
             for (const name of ['stage', 'note', 'photo']) {
                 if (input.has(name)) requested.set(name, input.get(name));

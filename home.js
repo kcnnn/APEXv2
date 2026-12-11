@@ -12,10 +12,10 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('workspaceContinue').focus();
     });
     document.getElementById('workspaceCancel').addEventListener('click', () => dialog.close());
-    document.getElementById('workspaceContinue').addEventListener('click', () => { location.href = 'inspection-workspace.html'; });
+    document.getElementById('workspaceContinue').addEventListener('click', () => { location.href = 'inspection-capture.html'; });
     document.getElementById('workspaceNew').addEventListener('click', () => {
         if (!confirm('Start a new workspace and replace the current inspection record on this browser? This clears its property details, photos and notes from the active record.')) return;
-        try { InspectionStore.startNew(); location.href = 'inspection-workspace.html'; }
+        try { InspectionStore.startNew(); location.href = 'inspection-capture.html'; }
         catch { document.getElementById('workspaceError').textContent = 'Unable to start a new workspace. Your current page was kept open; check browser storage and try again.'; }
     });
 });
