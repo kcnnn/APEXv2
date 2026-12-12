@@ -3,7 +3,7 @@ import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
 import { gableAssumption } from './inspection-roof-form.js';
-import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js';
+import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js?v=2';
 
 const store = window.InspectionStore;
 const initial = store.get();
@@ -40,7 +40,10 @@ const subjectsByLoss = {
 };
 
 const lossNames = { hail: 'Hail', wind: 'Wind', water: 'Water', other: 'Other' };
-const session = initial.notes.fieldCapture || { loss: '', active: '', taps: 0, ai: false };
+const session = {
+    ...(initial.notes.fieldCapture || { loss: '', active: '', taps: 0 }),
+    ...store.fieldCapturePreferences()
+};
 const aiJobs = new Set();
 const reviewRequested = new URLSearchParams(location.search).has('review');
 let reviewShown = reviewRequested && !!subjectsByLoss[session.loss];
@@ -213,7 +216,7 @@ function fieldFollowups(item, record, photos) {
     const awaitingReview = (kind, target) => usable.some(photo => {
         if (photo.fieldCaptureTask !== kind || (target && photo.fieldCaptureDamage !== target) || photo.qualityWarning) return false;
         const check = record.notes['fieldPhotoReview:' + photo.revision];
-        return !record.notes.fieldCapture?.ai || check?.version !== photoCheckVersion(item) ||
+        return !session.ai || check?.version !== photoCheckVersion(item) ||
             check.subjectId !== item.id;
     });
     const tasks = damageTargets(context).filter(target =>
@@ -1094,19 +1097,30 @@ ui.openingFallback.onsubmit = event => {
     try { saveOpeningNote(transcript, false); }
     catch (error) { ui.openingStatus.textContent = error.message; }
 };
-ui.aiReview.onchange = () => {
-    session.ai = ui.aiReview.checked;
-    persist();
+function applyBackgroundReviewPreferences() {
+    const preferences = store.fieldCapturePreferences();
+    if (session.ai === preferences.ai && session.aiVoice === preferences.aiVoice) return;
+    Object.assign(session, preferences);
+    render();
     void checkSavedPhotos(true);
     void transcribeSavedNotes();
-    render();
-};
-ui.aiVoice.onchange = () => {
-    session.aiVoice = ui.aiVoice.checked;
-    persist();
-    void transcribeSavedNotes();
-    render();
-};
+}
+
+function saveBackgroundReviewPreferences() {
+    try {
+        store.setFieldCapturePreferences({ ai: ui.aiReview.checked, aiVoice: ui.aiVoice.checked });
+        applyBackgroundReviewPreferences();
+        ui.aiPreferenceStatus.textContent = '';
+    } catch {
+        render();
+        ui.aiPreferenceStatus.textContent = 'These settings could not be saved in this browser.';
+    }
+}
+
+ui.aiReview.onchange = ui.aiVoice.onchange = saveBackgroundReviewPreferences;
+window.addEventListener('storage', event => {
+    if (event.key === 'apex_field_capture_preferences_v1' || event.key === null) applyBackgroundReviewPreferences();
+});
 ui.preview.onloadeddata = () => { ui.shutter.disabled = saving || encoding || !activeItem(); };
 ui.shutter.onclick = () => {
     const target = activeItem();

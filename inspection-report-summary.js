@@ -1,5 +1,5 @@
 import { gableAssumption } from './inspection-roof-form.js';
-import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto } from './inspection-risk-photo.js';
+import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto } from './inspection-risk-photo.js?v=2';
 
 const summaryPanel = document.getElementById('reviewObservationSummary');
 const summaryBody = document.getElementById('reviewSummaryBody');
@@ -106,7 +106,7 @@ function refreshReportSummary() {
     const riskStatus = document.getElementById('reportRiskStatus');
     const activeRisk = currentRiskPhoto(record)?.[1];
     const check = activeRisk && riskPhotoReview(record, activeRisk);
-    const aiEnabled = record.notes?.fieldCapture?.ai;
+    const aiEnabled = InspectionStore.fieldCapturePreferences().ai;
     const riskIssue = activeRisk?.qualityWarning || (aiEnabled ? check?.issue : '');
     riskStatus.textContent = riskIssue ? `Risk photo needs a retake. ${riskIssue}`
         : activeRisk && aiEnabled && (!check || check.failed) ? 'Risk photo quality check pending.' : '';
