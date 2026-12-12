@@ -32,6 +32,7 @@ export function transcriptionForm(file, filename, timed = false) {
     if (timed) {
         form.set('response_format', 'verbose_json');
         form.append('timestamp_granularities[]', 'segment');
+        form.append('timestamp_granularities[]', 'word');
     }
     return form;
 }

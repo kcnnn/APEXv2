@@ -85,11 +85,19 @@ function captureRoomLabel(name) {
     return [initialCap(type), initialCap(identifier)].filter(Boolean).join(' · ');
 }
 
-function normalizeBathroomPhotoLabel(label, note = '') {
+function normalizeBathroomPhotoLabel(label, note = '', photo) {
     const cabinet = /^((?:[\w-]+ )*bathroom · (?:[^·]+ · )?)Cabinet(?:ry)?\b/i;
+    const separateStorage = /\b(?:(?:linen|medicine|storage|wall(?:-mounted)?|separate|standalone|freestanding) (?:cabinet|cupboard)|(?:cabinet|cupboard) (?:over|above) the toilet|(?:cabinet|cupboard) without a sink)\b/i;
+    // Repair old automatic hardware captions offline as well as in reports.
+    // The old image check guessed a compartment from cropped drawer slides.
+    const hardware = /^((?:[\w-]+ )*bathroom · (?:[^·]+ · )?)(?:Vanity|Cabinet|Storage cabinet)(?: · Under sink)? · (Drawer construction|Hinge)$/i.exec(label);
+    if (hardware) {
+        const separate = photo.fieldCaptureCabinet === 'Separate cabinet' || separateStorage.test(note) ||
+            (hardware[2] === 'Hinge' && !photo.fieldCaptureTask && / · Storage cabinet · Hinge$/.test(label));
+        return hardware[1] + (separate ? 'Storage cabinet' : 'Vanity') + ' · ' + hardware[2];
+    }
     if (!cabinet.test(label)) return label;
     const underSink = / · Under sink(?: · |$)/i.test(label);
-    const separateStorage = /\b(?:(?:linen|medicine|storage|wall(?:-mounted)?|separate|standalone|freestanding) (?:cabinet|cupboard)|(?:cabinet|cupboard) (?:over|above) the toilet|(?:cabinet|cupboard) without a sink)\b/i;
     return underSink || !separateStorage.test(label + ' ' + note) ? label.replace(cabinet, '$1Vanity') : label;
 }
 
@@ -170,7 +178,7 @@ function readInspectionRecord() {
                 const note = record.observations[photo.fieldCaptureNoteId]?.details ?? '';
                 for (const key of ['label', 'guidedLabel']) {
                     if (typeof photo[key] === 'string') {
-                        photo[key] = normalizeWaterTrimLabel(normalizeBathroomPhotoLabel(photo[key], note), photo, record.notes, namedRoom);
+                        photo[key] = normalizeWaterTrimLabel(normalizeBathroomPhotoLabel(photo[key], note, photo), photo, record.notes, namedRoom);
                     }
                 }
             }
@@ -415,6 +423,7 @@ window.InspectionStore = {
             delete photo.fieldCaptureBatch;
             delete photo.fieldCaptureNoteId;
             delete photo.fieldCaptureNarrated;
+            delete photo.fieldCaptureCabinet;
         }
         writeInspectionRecord(record);
     },
@@ -432,7 +441,7 @@ window.InspectionStore = {
         }
         for (const photo of Object.values(record.photos)) {
             if (photo.fieldCaptureShot !== previous.id) continue;
-            const label = labelFor(photo.fieldCaptureNarrated && record.observations[photo.fieldCaptureNoteId]?.details);
+            const label = labelFor(photo.fieldCaptureNarrated && record.observations[photo.fieldCaptureNoteId]?.details, photo);
             Object.assign(photo, location, { label });
             const guided = reuseCheck(record.notes['fieldPhotoReview:' + photo.revision]);
             if (!photo.guidedLabelEdited) {
@@ -499,13 +508,13 @@ window.InspectionStore = {
         delete record.deletedItems[token];
         writeInspectionRecord(record);
     },
-    saveObservation(value, { clearDraft = true, fieldPhotoLocation } = {}) {
+    saveObservation(value, { clearDraft = true, fieldPhotoLocation, relatedBatches = [] } = {}) {
         const record = readInspectionRecord();
         const id = value.id || inspectionId();
         record.observations[id] = { ...value, id, source: 'Inspector note', updatedAt: new Date().toISOString() };
         if (fieldPhotoLocation && value.fieldCaptureBatch) {
             for (const photo of Object.values(record.photos)) {
-                if (photo.fieldCaptureBatch !== value.fieldCaptureBatch ||
+                if ((photo.fieldCaptureBatch !== value.fieldCaptureBatch && !relatedBatches.includes(photo.fieldCaptureBatch)) ||
                     (photo.fieldCaptureShot !== 'auto' && photo.fieldCaptureNoteId !== id &&
                         !(fieldPhotoLocation.fieldCaptureNarrated && !photo.fieldCaptureNoteId))) continue;
                 if (photo.fieldLocationEdited) {

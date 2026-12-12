@@ -21,12 +21,14 @@ Use the room or area first, followed by its identifier, then the subject and det
 | Wide view of a room, including doors and flooring | Bathroom · Overview |
 | Sink basin and faucet in a bathroom | Bathroom · Sink |
 | Plumbing compartment below a bathroom sink | Bathroom · Vanity · Under sink |
+| Drawer box or slide in the bathroom vanity | Bathroom · Vanity · Drawer construction |
+| Hinge on a separate linen cabinet | Bathroom · Storage cabinet · Hinge |
 | A readable tape across the baseboard | Bedroom · Daughter · Baseboard measurement |
 | Door damage described by the inspector | Elevation · Front · Door · Mechanical damage at bottom right corner |
 | Window detail | Elevation · Rear · Window · Glazing bead damage · Close-up |
 | Roof detail | Roof · Front slope · Shingle · Close-up |
 
-Dictation gives a photo context. A request to photograph a measurement by itself cannot verify a readable scale. A caption correction and a manual confirmation of evidence are separate actions. The inspector remains responsible for reviewing findings, ambiguous subjects and readings.
+APEX matches the timing and order of spoken descriptions to shutter taps. Saying “overview pictures” can cover a short series of shots. Name a separate cabinet when you move from the vanity to another unit. Tapping a reminder sets the intended subject for the next photo. The image check still looks for the requested evidence, such as a readable scale. A caption correction and a manual confirmation of evidence are separate actions. The inspector remains responsible for reviewing findings, ambiguous subjects and readings.
 
 The HTML report groups field photos and notes by area. Linked observations and scope items point to the supporting photos. The download embeds larger previews for measurements and moisture meters when available, within a mobile memory budget. Use the ZIP to inspect full-size originals. The backup also includes private data such as deleted items and saved recordings.
 
@@ -49,7 +51,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 With Node.js, Playwright and Chrome installed, run the field regression checks in another shell. Set `APEX_CHROMIUM` to an alternate Chromium executable or `APEX_TEST_URL` to a different local server if needed.
 
 ```sh
-node --test --test-concurrency=3 tests/*.test.* tests/{home-workspace-choice,camera-save,capture-sections,section-locations,spoken-sections,section-recordings,section-suggestions,room-walkthrough,live-section-check,dictation-apple,dictation-recovery,dictation-fallback,dictation-integrity,dictation-live,automatic-capture,offline-capture,water-capture,field-capture,field-evidence,estimate-report,risk-photo,mobile-capture-layout,guided-inspection,review-delete,review-retake,review-swipe,claim-notes,backup-unified}.browser.cjs
+node --test --test-concurrency=3 tests/*.test.* tests/{home-workspace-choice,camera-save,capture-sections,section-locations,spoken-sections,section-recordings,photo-narration,recorded-phrases,section-suggestions,room-walkthrough,live-section-check,dictation-apple,dictation-recovery,dictation-fallback,dictation-integrity,dictation-live,automatic-capture,offline-capture,water-capture,field-capture,field-evidence,estimate-report,risk-photo,mobile-capture-layout,guided-inspection,review-delete,review-retake,review-swipe,claim-notes,backup-unified}.browser.cjs
 ```
 
 These tests check application behavior with simulated inputs. Accuracy on actual inspections requires a separate review of private reference photos and an on-device test. Keep photos, recordings, backups, credentials and model responses outside Git.

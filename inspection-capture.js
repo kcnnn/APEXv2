@@ -1,6 +1,7 @@
-import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=4';
+import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=5';
+import { recordingSegments, matchNarration } from './inspection-narration.js';
 import { enableSwipeDelete } from './inspection-review-swipe.js';
-import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=13';
+import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterNarrationCue, narratedCabinet, waterPhotoIntent, waterFollowups } from './inspection-water-evidence.js?v=14';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -359,8 +360,8 @@ function nameSection(pending, place, manual = false) {
         next.active = next.activeSection = place.id;
         if (place.waterRoom) next.waterRoom = place.id;
     }
-    store.nameFieldSection(recordId, next, pending, place, details =>
-        details ? narratedPhotoLabel(place, details) : photoLabel(place), check => {
+    store.nameFieldSection(recordId, next, pending, place, (details, photo) =>
+        details ? narratedPhotoLabel(place, details, photo.fieldCaptureCabinet) : photoLabel(place), check => {
         // Room checks already verified the meter, trim and other evidence.
         // Keep them when naming a room, but rerun the appropriate checks for
         // an elevation, roof or a conflicting location.
@@ -1229,7 +1230,7 @@ function renderReviewNotes() {
                         // its text among several photos as if it were timed.
                         const one = saved.cameraShots?.length === 1 && saved.cameraShots[0];
                         saveVoiceNote(saved.audioPreview, subjectFor(saved.fieldCaptureShot), true,
-                            saved, one ? one.batch : saved.fieldCaptureBatch, !!one);
+                            saved, one ? one.batch : saved.fieldCaptureBatch, one || undefined);
                         releaseVoicePreview(saved.id);
                         render();
                     } catch (error) {
@@ -1353,6 +1354,7 @@ function retakeDetails(original, record) {
         fieldCaptureRetakeOf: original.id, label,
         ...(edited ? { guidedLabel: label, guidedLabelEdited: true } : {}),
         fieldCaptureNoteId: source.fieldCaptureNoteId, fieldCaptureNarrated: source.fieldCaptureNarrated,
+        fieldCaptureCabinet: source.fieldCaptureCabinet,
         fieldCaptureTask: source.fieldCaptureTask, fieldCaptureDamage: source.fieldCaptureDamage
     };
 }
@@ -1661,10 +1663,14 @@ async function checkPhoto(item, photo, context) {
         }
         if (item.roofElement && viewLabel[0] === item.label) viewLabel.shift();
         if (focused && (view === 'Close-up' || (view === 'Detail' && !item.elevationKey))) viewLabel.push(view);
-        const waterSubject = verifiedWater.has('texture') ? 'Wall texture' : roomContext ? 'Overview' : subjectFromEvidence || visibleSubject ||
+        const detectedSubject = verifiedWater.has('texture') ? 'Wall texture' : roomContext ? 'Overview' : subjectFromEvidence || visibleSubject ||
             (view === 'Overview' || subject === 'Overview' ? 'Overview' : '');
+        const { subject: waterSubject, area: resolvedArea } = reviewWater ? waterPhotoIntent({
+            task: photo.fieldCaptureTask, context, subject: detectedSubject, cabinet: photo.fieldCaptureCabinet,
+            area: waterPhotoAreas.includes(waterArea) ? waterArea : '', verified: verifiedWater, issue
+        }) : {};
         const waterLabel = waterSubject || issue === 'Photo may show a different subject'
-            ? waterRoomPhotoLabel(item, waterSubject, waterSubject !== 'Overview' && waterPhotoAreas.includes(waterArea) && waterArea) : locateRoom ? item.label : photo.label;
+            ? waterRoomPhotoLabel(item, waterSubject, resolvedArea) : locateRoom ? item.label : photo.label;
         const measured = !issue && !photo.qualityWarning && foundDownspout &&
             Number.isFinite(downspoutSizeInches) && downspoutSizeInches > 0;
         const prior = latest.notes[key];
@@ -1680,7 +1686,7 @@ async function checkPhoto(item, photo, context) {
             downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
             downspoutSizeInches: measured ? downspoutSizeInches : null,
             ...(reviewWater ? { waterEvidence: [...verifiedWater], waterSubject, waterVerifiedTrim: trim ? [trim] : [],
-                waterArea: waterPhotoAreas.includes(waterArea) ? waterArea : '' } : {}),
+                waterArea: resolvedArea } : {}),
             documentedDamage: !issue && Array.isArray(documentedDamage)
                 ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
         });
@@ -1898,20 +1904,19 @@ function setQueuedVoiceStatus(message) {
 }
 
 function recordingTranscript(result, timed) {
-    if (timed && Array.isArray(result.segments) && result.segments.length) {
+    const hasSegments = Array.isArray(result.segments) && result.segments.length;
+    if (timed && (hasSegments || (Array.isArray(result.words) && result.words.length))) {
         // Keep the original timestamps. Rebuild the room context from the
         // accepted words so an ignored segment cannot influence another shot.
-        const segments = result.segments.filter(segment =>
-            !(segment.no_speech_prob > 0.6 && segment.avg_logprob < -1))
-            .map(segment => ({ at: segment.start * 1000, text: store.cleanFieldTranscript(segment.text) }))
-            .filter(segment => segment.text);
-        return {
-            text: segments.map(segment => segment.text).join(' '),
-            segments: segments.filter(segment => Number.isFinite(segment.at))
-        };
+        const segments = recordingSegments(hasSegments ? result : {
+            words: result.words, segments: [{ start: 0, text: result.text }]
+        }, store.cleanFieldTranscript);
+        // A missing clock must never drop accepted words from the room note.
+        return { text: segments.map(segment => segment.text).join(' '), segments };
     }
     if (typeof result.text !== 'string') throw new Error('Missing transcription.');
-    return { text: store.cleanFieldTranscript(result.text), segments: [] };
+    const text = store.cleanFieldTranscript(result.text);
+    return { text, segments: timed && text ? [{ text }] : [] };
 }
 
 async function transcribeSavedNotes() {
@@ -1949,10 +1954,10 @@ async function transcribeSavedNotes() {
                         pending.details?.trim()) continue;
                     if (text) {
                         if (shots.length) {
-                            const captured = pending.cameraShots.filter(shot => Object.values(current.photos)
-                                .some(photo => photo.fieldCaptureBatch === shot.batch));
+                            // A deleted frame still occupied its place in the recording.
+                            // Keep its words from shifting to an adjacent photograph.
                             const recognized = timed ? segments : [{ at: shots[0].at, text }];
-                            saveCameraNarration(captured, recognized, subjectFor(pending.fieldCaptureShot), pending, text);
+                            saveCameraNarration(pending.cameraShots, recognized, subjectFor(pending.fieldCaptureShot), pending, text);
                         } else {
                             saveVoiceNote(text, subjectFor(pending.fieldCaptureShot), true, pending);
                         }
@@ -2186,7 +2191,7 @@ function spokenLocations(transcript) {
     return [...rooms, ...[...locations].map(subjectFor)];
 }
 
-function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch = recordedNote?.fieldCaptureBatch, narratedPhoto = false) {
+function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch = recordedNote?.fieldCaptureBatch, narration) {
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
     identifySection(target, transcript);
     const locations = spokenLocations(transcript);
@@ -2197,8 +2202,8 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
     }
     const savedShot = batch && fieldPhotos(true).find(photo => photo.fieldCaptureBatch === batch);
     const narrationLabel = savedShot?.fieldCaptureTask && savedShot.fieldCaptureShot === item.id
-        ? savedShot.label : (narratedPhoto || item.waterRoom) && item !== automatic
-            ? narratedPhotoLabel(item, transcript) : photoLabel(item);
+        ? savedShot.label : (narration || item.waterRoom) && item !== automatic
+            ? narratedPhotoLabel(item, transcript, narration?.cabinet) : photoLabel(item);
     const hitCount = /\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s+hits?\s+per\s+(?:test\s+)?square\b/i.exec(transcript)?.[1];
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
     const hitsPerSquare = hitCount ? (/^\d+$/.test(hitCount) ? Number(hitCount) : words.indexOf(hitCount.toLowerCase())) : undefined;
@@ -2212,9 +2217,10 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
         hitsPerSquare
     }, {
         clearDraft: false,
+        relatedBatches: narration?.related,
         fieldPhotoLocation: batch ? {
             fieldCaptureShot: item.id, section: item.section, label: narrationLabel, elevationKey: item.elevationKey,
-            ...(narratedPhoto ? { fieldCaptureNarrated: true } : {})
+            ...(narration ? { fieldCaptureNarrated: true, fieldCaptureCabinet: narration.cabinet } : {})
         } : undefined
     });
     finishPhotoBatch(batch);
@@ -2223,11 +2229,12 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
     void checkSavedPhotos();
 }
 
-function narratedPhotoLabel(item, transcript) {
+function narratedPhotoLabel(item, transcript, cabinet) {
     if (item.elevationKey) return [photoLabel(item), elevationObservation(transcript).label].filter(Boolean).join(' · ');
     if (item.waterRoom || item.room) {
         const subject = waterNarrationSubject(transcript);
-        if (subject || item.waterRoom) return waterRoomPhotoLabel(item, waterVisibleSubject(subject, new Set()), subject === 'Overview' ? '' : waterNarrationArea(transcript));
+        const area = waterNarrationArea(transcript) || (cabinet === 'Separate cabinet' ? cabinet : '');
+        if (subject || item.waterRoom) return waterRoomPhotoLabel(item, waterVisibleSubject(subject, new Set()), area);
     }
     const component = refinementsFor(item)?.slice().sort((a, b) => b.length - a.length)
         .find(subject => new RegExp('\\b' + subject + 's?\\b', 'i').test(transcript));
@@ -2309,11 +2316,9 @@ function finishCameraDictation() {
     const { target, segments, shots, backup } = camera;
     stopCameraAudioBackup(camera);
     cameraDictation = undefined;
-    const batches = new Set(fieldPhotos(true).map(photo => photo.fieldCaptureBatch));
-    const captured = shots.filter(shot => batches.has(shot.batch));
     if (store.get().id !== recordId) return;
     if (!segments.length) {
-        const recover = message => recoverVoiceText(target, camera.liveText, captured, undefined,
+        const recover = message => recoverVoiceText(target, camera.liveText, shots, undefined,
             message || camera.stopMessage, camera.lastResults);
         if (!backup) return recover();
         const preview = holdVoicePreview(target, camera.liveText);
@@ -2328,13 +2333,13 @@ function finishCameraDictation() {
                 return recover(backup.denied ? 'Microphone blocked. Allow access in site settings and retry.'
                     : backup.failed ? 'Recording interrupted. Tap the mic to try again.' : '');
             }
-            const timedShots = captured.map(shot => ({ ...shot, at: Math.max(0, shot.at - backup.startedAt) }));
+            const timedShots = shots.map(shot => ({ ...shot, at: Math.max(0, shot.at - backup.startedAt) }));
             return saveQueuedVoice(target, undefined, timedShots, audio, preview);
         }).catch(error => recover(error.message));
         return;
     }
     try {
-        saveCameraNarration(captured, segments, target);
+        saveCameraNarration(shots, segments, target);
         ui.voiceStatus.textContent = 'Voice note saved.';
         refreshVoiceField(true);
         render();
@@ -2355,19 +2360,13 @@ function saveCameraNarration(shots, segments, target, recordingNote, fullText) {
             if (shot.target === before) shot.target = target.id;
         }
     }
-    const narrationByShot = new Map();
-    for (const segment of segments) {
-        const closest = shots.reduce((first, shot) =>
-            Math.abs(shot.at - segment.at) < Math.abs(first.at - segment.at) ? shot : first);
-        const parts = narrationByShot.get(closest) || [];
-        parts.push(segment.text);
-        narrationByShot.set(closest, parts);
-    }
-    // One unambiguous place can cover the other shots in the same clip. Keep the
-    // component descriptions tied only to the closest shutter timestamps.
     const allAutomatic = shots.every(shot => shot.target === automatic || shot.target === automatic.id);
     const places = allAutomatic ? spokenLocations(clipText) : [];
     const sharedPlace = places.length === 1 ? rememberCaptureSection(places[0]) : undefined;
+    const room = sharedPlace || target;
+    const photos = new Map(fieldPhotos(true).map(photo => [photo.fieldCaptureBatch, photo]));
+    const narrationByShot = matchNarration(shots, segments, room.waterRoom || room.room ? waterNarrationCue : undefined,
+        shot => photos.get(shot.batch)?.fieldCaptureTask);
     if (sharedPlace && narrationByShot.size < shots.length) {
         const silentBatches = new Set(shots.filter(shot => !narrationByShot.has(shot)).map(shot => shot.batch));
         for (const photo of fieldPhotos(true)) {
@@ -2381,18 +2380,23 @@ function saveCameraNarration(shots, segments, target, recordingNote, fullText) {
             }
         }
     }
-    if (!segments.length) return saveVoiceNote(clipText, target, true, recordingNote);
+    if (!narrationByShot.size) return saveVoiceNote(clipText, target, true, recordingNote);
     let location = sharedPlace || (target.waterRoom ? target : undefined);
+    let cabinet;
     for (const shot of shots) {
-        const parts = narrationByShot.get(shot);
-        if (!parts) continue;
-        const transcript = parts.join(' ');
+        const narration = narrationByShot.get(shot);
+        if (!narration) continue;
+        const transcript = narration.parts.join(' ');
         const selected = typeof shot.target !== 'string' ? shot.target : target.pendingLocation ? target
             : shot.lockedSection ? { ...subjectFor(shot.target), lockedSection: true } : subjectFor(shot.target);
         const locations = spokenLocations(transcript);
         if (locations.length) location = locations.length === 1 ? locations[0] : undefined;
-        saveVoiceNote(transcript, selected === automatic ? location || automatic : selected,
-            true, recordingNote, shot.batch, true);
+        const place = selected === automatic ? location || automatic : selected;
+        if (place.room || place.waterRoom) {
+            narration.cabinet = narratedCabinet(transcript, cabinet?.room === place.id ? cabinet.name : undefined);
+            cabinet = { room: place.id, name: narration.cabinet };
+        }
+        saveVoiceNote(transcript, place, true, recordingNote, shot.batch, narration);
         recordingNote = undefined;
     }
 }
@@ -2528,13 +2532,10 @@ function startVoice(button, status, save, onUnavailable, camera) {
                 // with that frame even if the next tap is closer to the callback.
                 const lastShot = camera.shots.at(-1);
                 const arrivedAt = result.isFinal && times[0] <= lastShot?.at ? lastShot.at : now;
-                const sentences = result.text.split(/(?<=[.!?])\s+/).filter(Boolean);
-                let offset = 0;
-                return sentences.map(text => {
-                    const at = times[offset] ?? arrivedAt;
-                    for (const _ of text.split(/\s+/)) times[offset++] ??= arrivedAt;
-                    return { text, at };
-                });
+                if (!result.text) return [];
+                const count = result.text.split(/\s+/).length;
+                for (let i = 0; i < count; i++) times[i] ??= arrivedAt;
+                return { text: result.text, at: times[0], wordTimes: times.slice(0, count) };
             });
             // WebKit can retract the interim list on stop without a final result.
             // Keep the last words and shutter times only for recovery if audio fails.

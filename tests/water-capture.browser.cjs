@@ -312,6 +312,10 @@ const { chromium } = require('playwright');
                 ['named-vanity', 'water-hall-bathroom', 'Hall bathroom · Cabinet', undefined, false],
                 ['linen', 'water-bathroom', 'Bathroom', 'Bathroom · Cabinet · Linen cabinet', false],
                 ['manual', 'water-bathroom', 'Bathroom', 'Bathroom · Cabinet', true],
+                ['drawer-a', 'water-bathroom', 'Bathroom', 'Bathroom · Storage cabinet · Drawer construction', false],
+                ['drawer-b', 'water-hall-bathroom', 'Bathroom · Hall', 'Bathroom · Hall · Vanity · Under sink · Drawer construction', false],
+                ['drawer-manual', 'water-bathroom', 'Bathroom', 'Bathroom · Storage cabinet · Drawer construction', true],
+                ['hinge', 'water-bathroom', 'Bathroom', 'Bathroom · Vanity · Under sink · Hinge', false],
                 ['kitchen', 'water-kitchen', 'Kitchen · Cabinet · Under sink', undefined, false],
                 ['legacy-trim', 'water-bathroom', 'Bathroom · Baseboard · Tape measure', undefined, false],
                 ['daughter-overview', 'section-daughter', 'Daughter bedroom · Overview', undefined, false],
@@ -328,6 +332,8 @@ const { chromium } = require('playwright');
         });
         for (const label of [
             'Bathroom · Vanity · Under sink', 'Bathroom · Hall · Vanity', 'Bathroom · Cabinet · Linen cabinet',
+            'Bathroom · Vanity · Drawer construction', 'Bathroom · Hall · Vanity · Drawer construction',
+            'Bathroom · Storage cabinet · Drawer construction', 'Bathroom · Vanity · Hinge',
             'Bathroom · Cabinet', 'Kitchen · Cabinet · Under sink', 'Bathroom · Baseboard',
             'Bedroom · Daughter · Overview', 'Bedroom · Daughter · Baseboard measurement'
         ]) {
