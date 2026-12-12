@@ -1,4 +1,4 @@
-const cacheName = 'apex-inspection-shell-39';
+const cacheName = 'apex-inspection-shell-40';
 const shell = [
     'index.html', 'home.css', 'home.js',
     'inspection-capture.html', 'inspection-capture.css', 'inspection-capture.js', 'inspection-roof-form.js', 'inspection-risk-photo.js', 'inspection-damage-notes.js', 'inspection-downspout-evidence.js', 'inspection-water-evidence.js',
@@ -7,7 +7,7 @@ const shell = [
     'inspection-estimate.js', 'inspection-backup.js', 'inspection-downloads.js', 'claim-notes.js', 'inspection-store.js',
     'observation-extraction.js', 'api-config.js', 'api-setup.html', 'styles.css', 'elevation-styles.css', 'refined-theme.css',
     'photo-import.js', 'inspection-photo-quality.js', 'vendor/heic-to-1.5.2/dist/csp/heic-to.js',
-    'apex-offline-register.js'
+    'apex-offline-register.js', 'inspection-voice-preview.js', 'inspection-voice-processor.js'
 ];
 const scope = new URL(self.registration.scope);
 const assets = new Set(shell.map(asset => new URL(asset, scope).href));

@@ -72,7 +72,14 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Save note', exact: true }).tap();
         await page.locator('#savedFieldNotes').getByText('Door has a dent.', { exact: true }).waitFor();
         let transcriptions = 0;
+        let previews = 0;
         await page.route('https://api.openai.com/v1/audio/transcriptions', route => {
+            const audio = route.request().postDataBuffer();
+            if (audio.includes(Buffer.from('filename="live-voice.wav"'))) {
+                assert.ok(audio.includes(Buffer.from('RIFF')));
+                previews++;
+                return route.fulfill({ json: { text: 'Live words in the field.' } });
+            }
             transcriptions++;
             return route.fulfill({ json: { text: 'Front elevation. Downspout is aluminum and painted.' } });
         });
@@ -96,6 +103,9 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Open camera' }).tap();
         await page.getByText('Listening…', { exact: true }).waitFor();
         await page.waitForFunction(() => window.cameraAudioStarted);
+        await page.waitForFunction(() => document.getElementById('voiceText').value.includes('Live words in the field.'));
+        assert.ok(previews >= 1);
+        assert.equal(transcriptions, 2);
         await page.getByRole('button', { name: 'Take photo', exact: true }).tap();
         await page.locator('#progressText').getByText('1 photo captured', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
@@ -111,6 +121,8 @@ const { chromium } = require('playwright');
         });
         assert.equal(photoAudio, true);
         assert.equal(transcriptions, 3);
+        assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().observations)
+            .some(note => note.details?.includes('Live words in the field.'))), false);
 
         await page.evaluate(() => { window.cameraAudioStarted = false; });
         await start.tap();
@@ -120,7 +132,7 @@ const { chromium } = require('playwright');
             window.endEmptySpeech();
             window.endEmptySpeech();
         });
-        await page.getByText(/Recording audio\. Transcription will run/).waitFor();
+        await page.getByText(/Recording audio\. The full transcript is saved/).waitFor();
         assert.equal(await page.evaluate(() => window.microphoneTracks.some(track => track.readyState === 'live')), true);
         await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
         await page.getByText('Voice note transcribed and saved.').waitFor();

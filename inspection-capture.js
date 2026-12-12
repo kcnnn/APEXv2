@@ -1,3 +1,4 @@
+import { startVoicePreview } from './inspection-voice-preview.js';
 import { waterRooms, spokenWaterRooms, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=9';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
@@ -1221,11 +1222,20 @@ async function saveQueuedVoice(target, batch, cameraShots, audio) {
     void transcribeSavedNotes();
 }
 
-function startCameraAudioBackup() {
-    const backup = { stopped: false };
+function startCameraAudioBackup(camera) {
+    const backup = {
+        stopped: false,
+        preview: startVoicePreview(text => {
+            if (camera !== cameraDictation || camera.ended) return;
+            setDictationText(ui.voiceText, [camera.continued, text].filter(Boolean).join('\n'));
+        })
+    };
     backup.audio = new Promise(resolve => {
         void navigator.mediaDevices.getUserMedia({ audio: true }).then(microphone => {
-            const release = () => microphone.getTracks().forEach(track => track.stop());
+            const release = () => {
+                backup.preview?.stop();
+                microphone.getTracks().forEach(track => track.stop());
+            };
             if (backup.stopped) {
                 release();
                 resolve(null);
@@ -1246,11 +1256,15 @@ function startCameraAudioBackup() {
                 };
                 recorder.start();
                 backup.startedAt = performance.now();
+                void backup.preview?.attach(microphone);
             } catch {
                 release();
                 resolve(null);
             }
-        }, () => resolve(null));
+        }, () => {
+            backup.preview?.stop();
+            resolve(null);
+        });
     });
     return backup;
 }
@@ -1259,12 +1273,18 @@ function stopCameraAudioBackup(camera) {
     const backup = camera?.backup;
     if (!backup || backup.stopped) return;
     backup.stopped = true;
+    backup.preview?.stop();
     if (backup.recorder?.state === 'recording') backup.recorder.stop();
 }
 
 async function recordOfflineVoice(target, batch, camera = false) {
     if (recording) return;
+    const previousText = camera ? ui.voiceText.value : '';
     const job = { stopped: false, cameraShots: camera ? [] : undefined };
+    job.preview = startVoicePreview(text => {
+        if (recording !== job || job.stopped) return;
+        setDictationText(ui.voiceText, [previousText, text].filter(Boolean).join('\n'));
+    });
     recording = job;
     setVoiceState(ui.voice, 'active');
     ui.voiceStatus.textContent = 'Starting microphone…';
@@ -1272,6 +1292,7 @@ async function recordOfflineVoice(target, batch, camera = false) {
         const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
         job.microphone = microphone;
         if (job.stopped) {
+            job.preview?.stop();
             microphone.getTracks().forEach(track => track.stop());
             recording = undefined;
             cameraVoiceActive = false;
@@ -1285,10 +1306,11 @@ async function recordOfflineVoice(target, batch, camera = false) {
         recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
         recorder.onstop = async () => {
             clearTimeout(job.timeout);
+            job.preview?.stop();
             microphone.getTracks().forEach(track => track.stop());
             recording = undefined;
             cameraVoiceActive = false;
-            if (camera && ui.voiceFallback.parentElement === ui.captureDock) restoreFieldEditor(true);
+            if (ui.voiceFallback.parentElement === ui.captureDock) restoreFieldEditor(true);
             setVoiceState(ui.voice, 'idle');
             if (job.failed) return;
             if (!chunks.length) {
@@ -1302,6 +1324,7 @@ async function recordOfflineVoice(target, batch, camera = false) {
             } catch (error) { ui.voiceStatus.textContent = error.message; }
         };
         recorder.onerror = () => {
+            job.preview?.stop();
             job.failed = true;
             ui.voiceStatus.textContent = 'Could not record audio. You can enter a note below.';
             showVoiceFallback();
@@ -1309,12 +1332,15 @@ async function recordOfflineVoice(target, batch, camera = false) {
         recorder.start();
         job.startedAt = performance.now();
         if (!camera) job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
-        if (camera) {
+        if (camera || job.preview) {
             showLiveField();
-            ui.voiceText.placeholder = 'Audio is being recorded. Text appears in Saved notes after transcription.';
+            ui.voiceText.placeholder = job.preview ? 'Words appear here as they are transcribed.'
+                : 'Audio is saved for transcription after you stop.';
         }
+        void job.preview?.attach(microphone);
         ui.voiceStatus.textContent = 'Recording on this device…';
     } catch (error) {
+        job.preview?.stop();
         job.microphone?.getTracks().forEach(track => track.stop());
         recording = undefined;
         cameraVoiceActive = false;
@@ -1433,7 +1459,7 @@ function startCameraDictation(target, useRecording = false) {
     } else if (SpeechRecognition) {
         cameraVoiceActive = true;
         cameraDictation = { target, shots: [], segments: [], transcript: '', continued };
-        if (offlineRecordingAvailable()) cameraDictation.backup = startCameraAudioBackup();
+        if (offlineRecordingAvailable()) cameraDictation.backup = startCameraAudioBackup(cameraDictation);
         startVoice(ui.voice, ui.voiceStatus, undefined, showVoiceFallback, cameraDictation);
     }
 }
@@ -1631,7 +1657,10 @@ function startVoice(button, status, save, onUnavailable, camera) {
         if (finalText) transcript = finalText;
         if (partialText) draft = partialText;
         if (partialText) {
-            if (fieldDictation) setDictationText(ui.voiceText, withStartingText(partialText));
+            if (fieldDictation) {
+                camera?.backup?.preview?.stop();
+                setDictationText(ui.voiceText, withStartingText(partialText));
+            }
             else setDictationText(ui.openingText, withOpeningDraft(partialText));
         }
     };
@@ -1672,8 +1701,9 @@ function startVoice(button, status, save, onUnavailable, camera) {
             if (cameraOpen && !permissionBlocked && !camera.transcript && camera.backup) {
                 camera.audioOnly = true;
                 showLiveField();
-                ui.voiceText.placeholder = 'Audio is being recorded. Text appears in Saved notes after transcription.';
-                status.textContent = 'Recording audio. Transcription will run when the recording is saved.';
+                ui.voiceText.placeholder = camera.backup.preview ? 'Words appear here as they are transcribed.'
+                    : 'Audio is being recorded for transcription.';
+                status.textContent = 'Recording audio. The full transcript is saved when you stop.';
                 void camera.backup.audio.then(audio => {
                     if (audio || cameraDictation !== camera || camera.ended) return;
                     camera.backup = undefined;
@@ -1767,6 +1797,7 @@ function stopVoice() {
     if (recording) {
         if (recording.stopped) return;
         recording.stopped = true;
+        recording.preview?.stop();
         setVoiceState(ui.voice, 'finishing');
         ui.voiceStatus.textContent = 'Saving voice note…';
         if (recording.recorder?.state === 'recording') recording.recorder.stop();
