@@ -11,6 +11,12 @@ const { chromium } = require('playwright');
         const landscape = { width: 720, height: 350 };
         const page = await browser.newPage({ viewport: portrait, hasTouch: true, isMobile: true });
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
+        await page.addInitScript(() => {
+            window.SpeechRecognition = class {
+                start() { this.onstart(); }
+                stop() { this.onend(); }
+            };
+        });
         await page.goto(url);
         await page.getByRole('button', { name: 'Type opening note' }).tap();
         await page.getByLabel('Opening note', { exact: true }).fill('I am here to inspect a hail loss.');
@@ -39,6 +45,7 @@ const { chromium } = require('playwright');
             }
         }
 
+        await page.getByRole('button', { name: 'Stop voice note' }).tap();
         await page.getByRole('button', { name: 'Type a note' }).tap();
         const note = page.getByLabel('Field note', { exact: true });
         await note.fill('Window screen damaged at front elevation.');

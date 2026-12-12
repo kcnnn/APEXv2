@@ -75,7 +75,6 @@ const { chromium } = require('playwright');
         await upload('shingle.png');
         await page.getByText('3 photos captured', { exact: true }).filter({ visible: true }).waitFor();
         await page.getByRole('button', { name: 'Front slope', exact: true }).click();
-        await page.getByRole('button', { name: 'Start voice note', exact: true }).press('Space');
         await page.getByText('Recording on this device…').waitFor();
         await page.getByRole('button', { name: 'Stop voice note', exact: true }).press('Space');
         await page.getByText('Voice recording saved on this device.', { exact: true }).waitFor();

@@ -259,6 +259,7 @@ window.InspectionStore = {
         delete photo.guidedLabelEdited;
         delete photo.fieldCaptureBatch;
         delete photo.fieldCaptureNoteId;
+        delete photo.fieldCaptureNarrated;
         writeInspectionRecord(record);
     },
     async saveFieldRecording(recordId, observation, audio) {
@@ -314,7 +315,8 @@ window.InspectionStore = {
         if (fieldPhotoLocation && value.fieldCaptureBatch) {
             for (const photo of Object.values(record.photos)) {
                 if (photo.fieldCaptureBatch !== value.fieldCaptureBatch ||
-                    (photo.fieldCaptureShot !== 'auto' && photo.fieldCaptureNoteId !== id)) continue;
+                    (photo.fieldCaptureShot !== 'auto' && photo.fieldCaptureNoteId !== id &&
+                        !(fieldPhotoLocation.fieldCaptureNarrated && !photo.fieldCaptureNoteId))) continue;
                 if (photo.fieldCaptureShot !== fieldPhotoLocation.fieldCaptureShot) {
                     delete photo.guidedLabel;
                     delete photo.guidedLabelEdited;

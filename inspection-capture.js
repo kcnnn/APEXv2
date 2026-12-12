@@ -50,6 +50,8 @@ const reviewRequested = new URLSearchParams(location.search).has('review');
 let reviewShown = reviewRequested && !!subjectsByLoss[session.loss];
 if (reviewRequested && !reviewShown) location.replace('inspection-review.html');
 let stream;
+let cameraDictation;
+let cameraVoiceActive = false;
 let opening = false;
 let preferDeviceCamera = false;
 let saving = false;
@@ -465,6 +467,7 @@ function renderReviewNotes() {
 }
 
 function stopCamera() {
+    if (cameraVoiceActive) stopVoice();
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
     activeFollowup = undefined;
@@ -500,11 +503,14 @@ async function selectShot(item, photoId, followup) {
     opening = true;
     render();
     try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
+        const cameraRequest = navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
+        if (item !== risk && !followup && !photoId) startCameraDictation(item);
+        stream = await cameraRequest;
         ui.preview.srcObject = stream;
         renderCamera();
         revealCamera();
     } catch {
+        if (cameraVoiceActive) stopVoice();
         preferDeviceCamera = true;
         ui.deviceCamera.hidden = false;
         ui.captureStatus.textContent = 'Live camera unavailable. Use the device camera or add a photo.';
@@ -526,7 +532,7 @@ function openPicker(input) {
     if (fileTarget) input.click();
 }
 
-async function savePhoto(file, target, canvas) {
+async function savePhoto(file, target, canvas, shot) {
     if (saving || !target || !file) return;
     saving = true;
     render();
@@ -534,7 +540,7 @@ async function savePhoto(file, target, canvas) {
     const task = activeFollowup;
     const replaces = retakeId || (target === risk ? currentRiskPhoto(store.get())?.[0] : undefined);
     try {
-        const batch = target === automatic ? ensurePhotoBatch() : undefined;
+        const batch = shot?.batch || (target === automatic ? ensurePhotoBatch() : undefined);
         const prepared = await preparePhoto(file);
         if (!canvas) {
             const image = new Image();
@@ -563,6 +569,7 @@ async function savePhoto(file, target, canvas) {
         if (!saved) throw new Error('Photo could not be saved. Try again.');
         ui.captureStatus.textContent = '';
         if (target === risk || returnToReview || task) stopCamera();
+        if (shot) shot.saved = true;
         if (returnToReview) reviewShown = true;
         retakeId = undefined;
         if (target === risk) {
@@ -576,6 +583,7 @@ async function savePhoto(file, target, canvas) {
         ui.captureStatus.textContent = error.message;
     } finally {
         saving = false;
+        finishCameraDictation();
         render();
     }
 }
@@ -597,7 +605,7 @@ function refinementsFor(item) {
 function photoContext(record, photo, item) {
     return Object.values(record.observations).filter(note => {
         if ((photo.id && note.photoId === photo.id) || (photo.fieldCaptureNoteId && note.id === photo.fieldCaptureNoteId)) return true;
-        if (photo.fieldCaptureNoteId && note.fieldCaptureBatch) return false;
+        if (photo.fieldCaptureNoteId && (photo.fieldCaptureNarrated || note.fieldCaptureBatch)) return false;
         return note.fieldCaptureShot === item.id ||
             (item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label;
     }).map(note => note.details || '').filter(Boolean).join('\n').slice(-2500);
@@ -681,7 +689,7 @@ async function checkPhoto(item, photo, context) {
             }]);
         } else if (allowedSubjects && !issue && !photo.fieldCaptureTask) {
             store.labelGuidedPhotos(recordId, [{
-                id: photo.id, revision: photo.revision, label: [photoLabel(item), ...viewLabel].join(' · ')
+                id: photo.id, revision: photo.revision, label: viewLabel.length ? [photoLabel(item), ...viewLabel].join(' · ') : photo.label
             }]);
         }
         const prior = latest.notes[key];
@@ -816,7 +824,13 @@ async function transcribeSavedNotes() {
                     const body = new FormData();
                     const extension = audio.type.includes('mp4') ? 'mp4' : audio.type.includes('ogg') ? 'ogg' : audio.type.includes('aac') ? 'aac' : 'webm';
                     body.set('file', audio, 'field-note.' + extension);
-                    body.set('model', 'gpt-4o-mini-transcribe');
+                    const shots = note.cameraShots || [];
+                    const timed = shots.length > 1;
+                    body.set('model', timed ? 'whisper-1' : 'gpt-4o-mini-transcribe');
+                    if (timed) {
+                        body.set('response_format', 'verbose_json');
+                        body.append('timestamp_granularities[]', 'segment');
+                    }
                     const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
                         method: 'POST', body, signal: AbortSignal.timeout(30000),
                         headers: { Authorization: 'Bearer ' + window.getAPIKey() }
@@ -828,11 +842,21 @@ async function transcribeSavedNotes() {
                                 : 'Recording saved. Transcription could not finish. Check OpenAI settings.';
                         continue;
                     }
-                    const { text } = await response.json();
+                    const { text, segments } = await response.json();
                     const current = store.get();
                     if (typeof text === 'string' && text.trim() && current.id === recordId &&
                         session.aiVoice && current.observations[note.id]?.audioKey === note.audioKey) {
-                        saveVoiceNote(text.trim(), subjectFor(note.fieldCaptureShot), true, note);
+                        if (shots.length) {
+                            const captured = shots.filter(shot => Object.values(current.photos)
+                                .some(photo => photo.fieldCaptureBatch === shot.batch));
+                            const recognized = timed ? (segments || []).filter(segment =>
+                                Number.isFinite(segment.start) && segment.text?.trim())
+                                .map(segment => ({ at: segment.start * 1000, text: segment.text.trim() }))
+                                : [{ at: shots[0].at, text: text.trim() }];
+                            saveCameraNarration(captured, recognized, subjectFor(note.fieldCaptureShot), note, text.trim());
+                        } else {
+                            saveVoiceNote(text.trim(), subjectFor(note.fieldCaptureShot), true, note);
+                        }
                         ui.voiceStatus.textContent = 'Voice note transcribed and saved.';
                     } else if (typeof text !== 'string' || !text.trim()) {
                         ui.voiceStatus.textContent = 'Audio saved, but transcription returned no words. Play it in Review.';
@@ -849,9 +873,9 @@ async function transcribeSavedNotes() {
     }
 }
 
-async function recordOfflineVoice(target, batch) {
+async function recordOfflineVoice(target, batch, camera = false) {
     if (recording) return;
-    const job = { stopped: false };
+    const job = { stopped: false, cameraShots: camera ? [] : undefined };
     recording = job;
     setVoiceState(ui.voice, 'active');
     ui.voiceStatus.textContent = 'Starting microphone…';
@@ -861,6 +885,7 @@ async function recordOfflineVoice(target, batch) {
         if (job.stopped) {
             microphone.getTracks().forEach(track => track.stop());
             recording = undefined;
+            cameraVoiceActive = false;
             setVoiceState(ui.voice, 'idle');
             ui.voiceStatus.textContent = 'Recording canceled.';
             return;
@@ -873,6 +898,7 @@ async function recordOfflineVoice(target, batch) {
             clearTimeout(job.timeout);
             microphone.getTracks().forEach(track => track.stop());
             recording = undefined;
+            cameraVoiceActive = false;
             setVoiceState(ui.voice, 'idle');
             if (job.failed) return;
             if (!chunks.length) {
@@ -881,9 +907,11 @@ async function recordOfflineVoice(target, batch) {
             }
             try {
                 const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0].type });
+                const location = camera && !job.cameraShots.length && activeItem() !== risk ? activeItem() : target;
                 await store.saveFieldRecording(recordId, {
-                    section: target.section, location: target.label, elevationKey: target.elevationKey,
-                    fieldCaptureShot: target.id, fieldCaptureBatch: batch, details: '', dictated: true
+                    section: location.section, location: location.label, elevationKey: location.elevationKey,
+                    fieldCaptureShot: location.id, fieldCaptureBatch: batch, details: '', dictated: true,
+                    cameraShots: job.cameraShots?.map(({ at, batch, target }) => ({ at, batch, target: target.id }))
                 }, audio);
                 finishPhotoBatch(batch);
                 ui.voiceStatus.textContent = session.aiVoice && navigator.onLine && !window.isAPIKeyConfigured()
@@ -900,11 +928,13 @@ async function recordOfflineVoice(target, batch) {
             showVoiceFallback();
         };
         recorder.start();
+        job.startedAt = performance.now();
         job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
         ui.voiceStatus.textContent = 'Recording on this device…';
     } catch (error) {
         job.microphone?.getTracks().forEach(track => track.stop());
         recording = undefined;
+        cameraVoiceActive = false;
         setVoiceState(ui.voice, 'idle');
         ui.voiceStatus.textContent = error.name === 'NotAllowedError'
             ? 'Microphone permission was denied. Allow access for this site, or type your note below.'
@@ -944,10 +974,11 @@ function spokenLocations(transcript) {
     return [...locations].map(subjectFor);
 }
 
-function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch = recordedNote?.fieldCaptureBatch) {
+function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch = recordedNote?.fieldCaptureBatch, narratedPhoto = false) {
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
     const locations = spokenLocations(transcript);
     const item = locations.length === 1 ? locations[0] : target;
+    const narrationLabel = narratedPhoto && item !== automatic ? narratedPhotoLabel(item, transcript) : photoLabel(item);
     const hitCount = /\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s+hits?\s+per\s+(?:test\s+)?square\b/i.exec(transcript)?.[1];
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
     const hitsPerSquare = hitCount ? (/^\d+$/.test(hitCount) ? Number(hitCount) : words.indexOf(hitCount.toLowerCase())) : undefined;
@@ -962,12 +993,80 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
     }, {
         clearDraft: false,
         fieldPhotoLocation: batch ? {
-            fieldCaptureShot: item.id, section: item.section, label: photoLabel(item), elevationKey: item.elevationKey
+            fieldCaptureShot: item.id, section: item.section, label: narrationLabel, elevationKey: item.elevationKey,
+            ...(narratedPhoto ? { fieldCaptureNarrated: true } : {})
         } : undefined
     });
     finishPhotoBatch(batch);
     renderFieldEvidence();
     void checkSavedPhotos();
+}
+
+function narratedPhotoLabel(item, transcript) {
+    const component = refinementsFor(item)?.slice().sort((a, b) => b.length - a.length)
+        .find(subject => new RegExp('\\b' + subject + 's?\\b', 'i').test(transcript));
+    const overview = /\boverview\b/i.test(transcript);
+    const closeUp = /\bclose[ -]?up\b/i.test(transcript);
+    return [photoLabel(item), overview ? 'Overview' : component, !overview && closeUp ? 'Close-up' : '']
+        .filter(Boolean).join(' · ');
+}
+
+function startCameraDictation(target, useRecording = false) {
+    if (recognition || recording) {
+        if (voiceButton === ui.voice || recording) cameraVoiceActive = true;
+        return;
+    }
+    editingFieldNoteId = undefined;
+    ui.voiceText.value = '';
+    if (offlineRecordingAvailable() && (useRecording || !navigator.onLine || !SpeechRecognition)) {
+        cameraVoiceActive = true;
+        void recordOfflineVoice(target, undefined, true);
+    } else if (SpeechRecognition) {
+        cameraVoiceActive = true;
+        cameraDictation = { target, shots: [], segments: [], transcript: '' };
+        startVoice(ui.voice, ui.voiceStatus, undefined, showVoiceFallback, cameraDictation);
+    }
+}
+
+function finishCameraDictation() {
+    if (!cameraDictation?.ended || saving || encoding) return;
+    const { target, segments, shots } = cameraDictation;
+    cameraDictation = undefined;
+    const captured = shots.filter(shot => shot.saved);
+    if (!segments.length || store.get().id !== recordId) return;
+    try {
+        saveCameraNarration(captured, segments, activeItem() === risk ? target : activeItem());
+        render();
+    } catch (error) {
+        ui.voiceStatus.textContent = error.message;
+    }
+}
+
+function saveCameraNarration(shots, segments, target, recordingNote, fullText) {
+    if (!shots.length || !segments.length) {
+        saveVoiceNote(fullText || segments.map(segment => segment.text).join(' '), target, true, recordingNote);
+        return;
+    }
+    const narrationByShot = new Map();
+    for (const segment of segments) {
+        const closest = shots.reduce((first, shot) =>
+            Math.abs(shot.at - segment.at) < Math.abs(first.at - segment.at) ? shot : first);
+        const parts = narrationByShot.get(closest) || [];
+        parts.push(segment.text);
+        narrationByShot.set(closest, parts);
+    }
+    let location;
+    for (const shot of shots) {
+        const parts = narrationByShot.get(shot);
+        if (!parts) continue;
+        const transcript = parts.join(' ');
+        const selected = typeof shot.target === 'string' ? subjectFor(shot.target) : shot.target;
+        const locations = spokenLocations(transcript);
+        if (locations.length) location = locations.length === 1 ? locations[0] : undefined;
+        saveVoiceNote(transcript, selected === automatic ? location || automatic : selected,
+            true, recordingNote, shot.batch, true);
+        recordingNote = undefined;
+    }
 }
 
 function openingLoss(transcript) {
@@ -1023,7 +1122,7 @@ function setVoiceState(button, state) {
     button.disabled = state === 'finishing';
 }
 
-function startVoice(button, status, save, onUnavailable) {
+function startVoice(button, status, save, onUnavailable, camera) {
     if (recognition || !SpeechRecognition) return;
     const speech = new SpeechRecognition();
     recognition = speech;
@@ -1034,8 +1133,10 @@ function startVoice(button, status, save, onUnavailable) {
     speech.continuous = true;
     speech.interimResults = true;
     const fieldDictation = button === ui.voice;
-    const startingText = fieldDictation ? ui.voiceText.value.trim() : '';
+    const startingText = camera?.transcript || (fieldDictation && !camera ? ui.voiceText.value.trim() : '');
+    const wordTimes = [];
     if (fieldDictation) {
+        if (camera) ui.captureDock.append(ui.voiceFallback);
         showVoiceFallback();
         ui.voiceText.readOnly = true;
         ui.voiceFallback.dataset.listening = '';
@@ -1045,6 +1146,11 @@ function startVoice(button, status, save, onUnavailable) {
         if (fieldDictation) {
             ui.voiceText.readOnly = false;
             delete ui.voiceFallback.dataset.listening;
+            if (camera) {
+                ui.typeVoiceNote.after(ui.voiceFallback);
+                ui.voiceFallback.hidden = true;
+                ui.typeVoiceNote.setAttribute('aria-expanded', 'false');
+            }
         }
     };
     let transcript = '';
@@ -1061,6 +1167,19 @@ function startVoice(button, status, save, onUnavailable) {
     };
     speech.onresult = event => {
         const results = Array.from(event.results);
+        if (camera) {
+            const now = performance.now();
+            camera.results = results.flatMap((result, index) => {
+                const times = wordTimes[index] ||= [];
+                const sentences = result[0].transcript.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+                let offset = 0;
+                return sentences.map(text => {
+                    const at = times[offset] ?? now;
+                    for (const _ of text.split(/\s+/)) times[offset++] ??= now;
+                    return { text, at };
+                });
+            });
+        }
         const finalText = results.filter(result => result.isFinal).map(result => result[0].transcript).join(' ').trim();
         const partialText = results.map(result => result[0].transcript).join(' ').trim();
         if (finalText) transcript = finalText;
@@ -1086,6 +1205,28 @@ function startVoice(button, status, save, onUnavailable) {
         recognition = undefined;
         voiceButton = undefined;
         releaseEditor();
+        if (camera) {
+            camera.segments.push(...(camera.results || []));
+            camera.results = [];
+            camera.transcript = camera.segments.map(segment => segment.text).join(' ');
+            if (!stopRequested && !speechError && camera.transcript && (stream || opening)) {
+                startVoice(button, status, save, onUnavailable, camera);
+                return;
+            }
+            cameraVoiceActive = false;
+            camera.ended = true;
+            setVoiceState(button, 'idle');
+            if (camera.transcript) {
+                ui.voiceText.value = camera.transcript;
+                status.textContent = 'Voice note saved.';
+            } else {
+                status.textContent = speechError || 'No speech recorded.';
+            }
+            finishCameraDictation();
+            if (!stopRequested && speechError && !permissionBlocked && !camera.transcript &&
+                (stream || opening) && offlineRecordingAvailable()) startCameraDictation(activeItem(), true);
+            return;
+        }
         if (transcript) {
             setVoiceState(button, 'idle');
             try {
@@ -1113,6 +1254,17 @@ function startVoice(button, status, save, onUnavailable) {
         recognition = undefined;
         voiceButton = undefined;
         releaseEditor();
+        if (camera) {
+            cameraVoiceActive = false;
+            camera.ended = true;
+            finishCameraDictation();
+            if (offlineRecordingAvailable()) startCameraDictation(activeItem(), true);
+            else {
+                setVoiceState(button, 'idle');
+                status.textContent = 'Unable to start dictation.';
+            }
+            return;
+        }
         const localFallback = button === ui.voice && offlineRecordingAvailable();
         if (localFallback) preferLocalRecording = true;
         setVoiceState(button, 'idle');
@@ -1280,13 +1432,21 @@ ui.shutter.onclick = () => {
     canvas.width = ui.preview.videoWidth;
     canvas.height = ui.preview.videoHeight;
     canvas.getContext('2d').drawImage(ui.preview, 0, 0);
+    const liveShots = cameraDictation && !cameraDictation.ended ? cameraDictation.shots : undefined;
+    const recordedShots = recording?.startedAt && !recording.stopped ? recording.cameraShots : undefined;
+    const shots = liveShots || recordedShots;
+    const shot = shots && !activeFollowup && !retakeId && target !== risk
+        ? { batch: crypto.randomUUID(), at: performance.now() - (recordedShots ? recording.startedAt : 0), target }
+        : undefined;
+    if (shot) shots.push(shot);
     encoding = true;
     render();
     canvas.toBlob(blob => {
         encoding = false;
-        if (blob) void savePhoto(blob, target, canvas);
+        if (blob) void savePhoto(blob, target, canvas, shot);
         else {
             ui.captureStatus.textContent = 'Could not capture the photo. Try again.';
+            finishCameraDictation();
             render();
         }
     }, 'image/jpeg', .95);

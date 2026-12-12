@@ -73,6 +73,8 @@ const { chromium } = require('playwright');
         await shutter.click();
         await page.locator('#progressText').getByText('3 photos captured').waitFor();
         assert.equal(await page.evaluate(() => InspectionStore.get().notes.fieldCapture.taps), undefined);
+        await page.evaluate(() => { window.mockTranscript = ''; });
+        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
         await page.evaluate(() => { window.mockTranscript = 'North slope, eight hits per square'; });
         await dictate('voice note');
         await page.getByText('Voice note saved.').waitFor();

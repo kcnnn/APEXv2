@@ -10,14 +10,15 @@ const { chromium } = require('playwright');
         const page = await browser.newPage({ viewport: { width: 390, height: 720 } });
         const transcript = 'No hail damage mechanical damage to bottom right corner of metal door Downspout is plastic and painted';
         await page.addInitScript(note => {
+            window.mockTranscript = '';
             window.SpeechRecognition = class {
                 start() { this.onstart(); }
                 stop() {
-                    this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: note }], { isFinal: true })] });
+                    this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: window.mockTranscript }], { isFinal: true })] });
                     this.onend();
                 }
             };
-        }, transcript);
+        });
         const requests = [];
         const elevationImageCounts = [];
         let rejectNext = true;
@@ -71,9 +72,10 @@ const { chromium } = require('playwright');
         await page.getByText('Note the downspout material (aluminum, plastic, steel, or other) and whether it is painted.', { exact: true }).waitFor();
         assert.equal(elevationImageCounts[0], 3);
 
+        await page.getByRole('button', { name: 'Close camera' }).click();
+        await page.evaluate(note => { window.mockTranscript = note; }, transcript);
         await page.locator('#photoLocations > summary').click();
         await page.getByRole('button', { name: 'Front elevation', exact: true }).click();
-        await page.getByRole('button', { name: 'Start voice note' }).click();
         await page.getByRole('button', { name: 'Stop voice note' }).click();
         const damage = page.getByRole('button', { name: 'Take a close-up of the mechanical damage at the bottom right corner of the door.' });
         await page.locator('#savedFieldNotes').getByText(transcript, { exact: true }).waitFor();
