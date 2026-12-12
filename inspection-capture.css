@@ -142,6 +142,7 @@ li button { width: 100%; justify-content: flex-start; text-align: left; }
     min-height: 62px;
 }
 [data-live] #voice { grid-column: 1; }
+[data-live] #deviceCamera { color: var(--ink); grid-row: 3; }
 [data-live] #voice[data-recording]::before { background: #ff6269; }
 [data-live] #addPhoto { grid-column: 3; }
 #shutter {

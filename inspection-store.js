@@ -1,28 +1,60 @@
 const INSPECTION_STORE_KEY = 'apex_inspection_record_v1';
 const pendingInspectionSaves = new Set();
+const ASSET_TIMEOUT_MS = 10000;
 let inspectionDatabase;
 
 function inspectionId() { return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
 
 function inspectionOriginals() {
-    if (!inspectionDatabase) inspectionDatabase = new Promise((resolve, reject) => {
+    if (inspectionDatabase) return inspectionDatabase;
+    const opening = new Promise((resolve, reject) => {
         const request = indexedDB.open('apex_inspection_originals', 1);
+        const timer = setTimeout(() => reject(new Error('Device storage did not open in time.')), ASSET_TIMEOUT_MS);
         request.onupgradeneeded = () => request.result.createObjectStore('photos');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-    }).catch(error => { inspectionDatabase = null; throw error; });
-    return inspectionDatabase;
+        request.onsuccess = () => {
+            clearTimeout(timer);
+            const db = request.result;
+            // An open request can't be canceled. Ignore it if a retry already took its place.
+            if (inspectionDatabase !== opening) return db.close();
+            db.onclose = db.onversionchange = () => {
+                if (inspectionDatabase === opening) inspectionDatabase = null;
+                db.close();
+            };
+            resolve(db);
+        };
+        request.onerror = () => {
+            clearTimeout(timer);
+            reject(request.error);
+        };
+    });
+    inspectionDatabase = opening;
+    opening.catch(() => { if (inspectionDatabase === opening) inspectionDatabase = null; });
+    return opening;
 }
 
 async function originalTransaction(key, value) {
-    const db = await inspectionOriginals();
+    const opening = inspectionOriginals();
+    const db = await opening;
     return new Promise((resolve, reject) => {
         const transaction = db.transaction('photos', value === undefined ? 'readonly' : 'readwrite');
         const store = transaction.objectStore('photos');
         const request = value === undefined ? store.get(key) : store.put(value, key);
-        transaction.oncomplete = () => resolve(request.result);
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () => reject(transaction.error || new Error('Photo save interrupted'));
+        const timer = setTimeout(() => {
+            reject(new Error('Device storage did not respond in time.'));
+            try { transaction.abort(); } catch { /* Already committing or closed. */ }
+            if (inspectionDatabase === opening) {
+                inspectionDatabase = null;
+                db.close();
+            }
+        }, ASSET_TIMEOUT_MS);
+        transaction.oncomplete = () => {
+            clearTimeout(timer);
+            resolve(request.result);
+        };
+        transaction.onerror = transaction.onabort = () => {
+            clearTimeout(timer);
+            reject(transaction.error || new Error('Device storage interrupted.'));
+        };
     });
 }
 
@@ -161,18 +193,34 @@ function writeInspectionRecord(record) {
     window.dispatchEvent(new CustomEvent('inspection-record-changed'));
 }
 
+function thumbnailFrom(source) {
+    const canvas = document.createElement('canvas');
+    try {
+        const scale = Math.min(1, 360 / Math.max(source.width, source.height));
+        canvas.width = Math.max(1, Math.round(source.width * scale));
+        canvas.height = Math.max(1, Math.round(source.height * scale));
+        canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+        const url = canvas.toDataURL('image/jpeg', 0.62);
+        return url.startsWith('data:image/') ? url : '';
+    } catch {
+        // iOS can run out of canvas memory. A missing preview must not cost the original.
+        return '';
+    } finally {
+        canvas.width = canvas.height = 0;
+    }
+}
+
 function makeThumbnail(dataUrl) {
     return new Promise(resolve => {
         const image = new Image();
-        image.onload = () => {
-            const scale = Math.min(1, 360 / Math.max(image.width, image.height));
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1, Math.round(image.width * scale));
-            canvas.height = Math.max(1, Math.round(image.height * scale));
-            canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-            resolve(canvas.toDataURL('image/jpeg', 0.62));
+        const finish = thumbnail => {
+            clearTimeout(timer);
+            image.onload = image.onerror = null;
+            resolve(thumbnail);
         };
-        image.onerror = () => resolve('');
+        const timer = setTimeout(() => finish(''), 5000);
+        image.onload = () => finish(thumbnailFrom(image));
+        image.onerror = () => finish('');
         image.src = dataUrl;
     });
 }
@@ -228,9 +276,10 @@ window.InspectionStore = {
         writeInspectionRecord(record);
         return true;
     },
-    recordPhoto(section, label, dataUrl, details = {}) {
+    recordPhoto(section, label, dataUrl, details = {}, canvas) {
         const record = readInspectionRecord();
         const id = details.id || (section === 'Shingles' && record.photos[`Ridge:${label}`] ? `Ridge:${label}` : `${section}:${label}`);
+        const newFieldPhoto = details.fieldCaptureShot && !record.photos[id];
         const revision = inspectionId();
         record.photos[id] = {
             ...details, section, label, capturedAt: new Date().toISOString(), revision,
@@ -241,9 +290,11 @@ window.InspectionStore = {
         if (section === 'Roof edge' && label === 'Gutter Measurement') delete record.absences['Roof edge:Gutter measurement'];
         try { writeInspectionRecord(record); } catch { return Promise.resolve(false); }
         const save = (async () => {
+            let originalSaved = false;
             try {
-                const thumbnail = await makeThumbnail(dataUrl);
+                const thumbnail = canvas ? thumbnailFrom(canvas) : await makeThumbnail(dataUrl);
                 await originalTransaction(record.photos[id].originalKey, dataUrl);
+                originalSaved = true;
                 const latest = readInspectionRecord();
                 if (latest.id !== record.id || latest.photos[id]?.revision !== revision) return false;
                 Object.assign(latest.photos[id], { thumbnail, storageStatus: 'saved' });
@@ -252,7 +303,9 @@ window.InspectionStore = {
             } catch {
                 const latest = readInspectionRecord();
                 if (latest.id === record.id && latest.photos[id]?.revision === revision) {
-                    latest.photos[id].storageStatus = 'failed';
+                    // Don't leave a reference to a missing original in a full backup.
+                    if (newFieldPhoto && !originalSaved) delete latest.photos[id];
+                    else latest.photos[id].storageStatus = 'failed';
                     try { writeInspectionRecord(latest); } catch { /* Error already reported. */ }
                 }
                 window.dispatchEvent(new CustomEvent('inspection-save-error', { detail: 'The original photo could not be saved on this device. Keep this page open and retry the upload.' }));

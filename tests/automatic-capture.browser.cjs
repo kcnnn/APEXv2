@@ -69,12 +69,13 @@ const { chromium } = require('playwright');
         assert.equal(await noteField.inputValue(), 'Front elevation');
         await shutter.click();
         await page.locator('#progressText').getByText('1 photo captured').waitFor();
+        // Finish the first phrase late, immediately before the next subject.
+        await new Promise(resolve => setTimeout(resolve, 400));
         await page.evaluate(() => {
             window.deliverDictation('Front elevation. This is the overview.', true);
             window.endRecognition();
         });
         await page.getByText('Listening…', { exact: true }).waitFor();
-        await new Promise(resolve => setTimeout(resolve, 200));
         await page.evaluate(() => window.deliverDictation('Here is the front door. The door has mechanical damage.', true));
         await shutter.click();
         await page.locator('#progressText').getByText('2 photos captured').waitFor();
