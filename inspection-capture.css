@@ -291,7 +291,7 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate, #settings) { displ
     border: 0;
 }
 [data-live] textarea::placeholder { color: #d4d5da; }
-.capture-dock:not([data-live]) #cameraPrompts { display: none; }
+.capture-dock:not([data-live]) :is(#cameraPrompts, #cameraFollowup) { display: none; }
 [data-live] #cameraInfo {
     grid-area: 1 / 1 / 2 / -1;
     position: relative;
@@ -307,9 +307,31 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate, #settings) { displ
     margin: .25rem 0;
     padding: .35rem .65rem;
 }
+[data-live] #cameraInfo:has(#cameraFollowup:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .15rem .45rem;
+    margin-bottom: .5rem;
+}
+[data-live] #voiceStatus { grid-column: 1 / -1; justify-self: start; }
+[data-live] #cameraFollowup {
+    pointer-events: auto;
+    background: rgb(255 255 255 / 94%);
+    color: #17171a;
+    min-height: 44px;
+    border-radius: 18px;
+    text-align: left;
+    font-size: .87rem;
+    line-height: 1.22;
+    padding: .46rem .75rem;
+    --icon-size: 19px;
+    box-shadow: 0 1px 8px #0002;
+}
+[data-live] #cameraFollowup::before { color: var(--accent); }
 [data-live] #cameraPrompts {
     pointer-events: auto;
     min-height: 44px;
+    min-width: 44px;
     flex: none;
     margin-left: auto;
     font-size: .85rem;

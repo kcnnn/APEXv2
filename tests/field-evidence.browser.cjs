@@ -25,7 +25,11 @@ const { chromium } = require('playwright');
         let focusedChecks = 0;
         let measuredSize = 2.5;
         await page.route('https://api.openai.com/v1/responses', route => {
-            const { instructions, input, text: format } = route.request().postDataJSON();
+            const request = route.request().postDataJSON();
+            if (request.text?.format?.name === 'inspection_section_check') {
+                return route.fulfill({ json: { output_text: JSON.stringify({ signals: [] }) } });
+            }
+            const { instructions, input, text: format } = request;
             if (instructions.startsWith('Look only for an identifiable downspout')) {
                 focusedChecks++;
                 const lastLocation = requests.at(-1).location;

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
     <link rel="stylesheet" href="apex-ui.css">
-    <link rel="stylesheet" href="inspection-capture.css?v=26">
+    <link rel="stylesheet" href="inspection-capture.css?v=27">
 </head>
 <body>
     <main>
@@ -68,6 +68,7 @@
                 <p id="captureStatus" role="status"></p>
                 <div id="cameraInfo">
                     <p id="voiceStatus" role="status"></p>
+                    <button id="cameraFollowup" type="button" class="icon camera-icon" aria-live="polite" hidden></button>
                     <button id="cameraPrompts" type="button" aria-controls="fieldFollowups" hidden></button>
                 </div>
                 <a id="voiceSetup" hidden></a>
@@ -152,7 +153,7 @@
         </section>
         <details id="settings">
             <summary class="icon settings-icon">Background review settings</summary>
-            <p>With an OpenAI key configured, APEX automatically checks field photos and transcribes queued voice recordings when online.</p>
+            <p>When you’re online with an OpenAI key configured, APEX sends section notes, photos and voice recordings to OpenAI for live transcription, photo checks and reminders about missing evidence.</p>
             <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
             <p id="offlineStatus" role="status"></p>
         </details>
@@ -203,6 +204,6 @@
     </main>
     <script src="inspection-store.js?v=18"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=51"></script>
+    <script type="module" src="inspection-capture.js?v=52"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

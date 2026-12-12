@@ -31,6 +31,9 @@ const { chromium } = require('playwright');
         let checkRoomFraming = false;
         await page.route('https://api.openai.com/v1/responses', route => {
             const request = route.request().postDataJSON();
+            if (request.text?.format?.name === 'inspection_section_check') {
+                return route.fulfill({ json: { output_text: JSON.stringify({ signals: [] }) } });
+            }
             if (request.text?.format?.name === 'water_overview_check') {
                 assert.equal(request.input[0].content.length, 1);
                 assert.equal(request.input[0].content[0].type, 'input_image');

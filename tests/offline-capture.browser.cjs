@@ -14,6 +14,9 @@ const { chromium } = require('playwright');
         const apiCalls = [];
         await context.route('https://api.openai.com/v1/responses', route => {
             const request = route.request().postDataJSON();
+            if (request.text?.format?.name === 'inspection_section_check') {
+                return route.fulfill({ json: { output_text: JSON.stringify({ signals: [] }) } });
+            }
             if (request.instructions.startsWith('Look only for an identifiable downspout')) {
                 return route.fulfill({ json: { output_text: '{"downspoutVisible":false,"evidence":""}' } });
             }

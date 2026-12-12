@@ -2,14 +2,25 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
 (async () => {
-    const browser = await chromium.launch(process.env.APEX_CHROMIUM
-        ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' });
+    const browser = await chromium.launch({
+        ...(process.env.APEX_CHROMIUM ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' }),
+        args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+    });
     try {
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
         const errors = [];
         const start = async text => {
             const page = await browser.newPage({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
             page.on('pageerror', error => errors.push(error.message));
+            await page.addInitScript(() => {
+                // These inspections use typed notes. Simulate a silent microphone
+                // without queuing a separate recording for each section.
+                window.MediaRecorder = undefined;
+                window.SpeechRecognition = class {
+                    start() { this.onstart(); }
+                    stop() { this.onend(); }
+                };
+            });
             await page.goto(url);
             await page.locator('#typeOpeningNote').tap();
             await page.locator('#openingText').fill(text);
@@ -41,6 +52,9 @@ const { chromium } = require('playwright');
         const picker = page.getByLabel('Go to section', { exact: true });
         const png = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]);
         const save = async (note, count) => {
+            await page.locator('#shutter:enabled').waitFor();
+            await page.getByRole('button', { name: 'Stop voice note', exact: true }).waitFor();
+            await page.getByRole('button', { name: 'Close camera', exact: true }).tap();
             await page.locator('#typeVoiceNote').tap();
             await page.locator('#voiceText').fill(note);
             await page.locator('#voiceFallback button').tap();

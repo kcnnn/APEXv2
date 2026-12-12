@@ -83,6 +83,11 @@ const { chromium } = require('playwright');
         await sectionDialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
         await sectionDialog.waitFor({ state: 'hidden' });
         assert.equal(await picker.inputValue(), 'water-kitchen');
+        // The bathroom's speech service is still finishing. The new section
+        // must bring up its own camera and microphone without another tap.
+        await page.locator('#shutter:enabled').waitFor();
+        await narrate('Kitchen cabinets are dry.');
+        assert.equal(await liveNote.inputValue(), 'Kitchen cabinets are dry.');
 
         await newSection.click();
         await sectionDialog.getByRole('button', { name: 'Custom name', exact: true }).click();
@@ -92,8 +97,8 @@ const { chromium } = require('playwright');
         await sectionDialog.waitFor({ state: 'hidden' });
         await page.locator('#cameraTarget').getByText('Utility closet', { exact: true }).waitFor();
         const closetId = await picker.inputValue();
-        await open.click();
         await narrate('This closet is beside the bathroom.');
+        assert.equal(await liveNote.inputValue(), 'This closet is beside the bathroom.');
         await takePhoto(4);
         await picker.selectOption('water-hall-bathroom');
         await page.locator('#cameraTarget').getByText('Bathroom · Hall', { exact: true }).waitFor();
@@ -124,6 +129,7 @@ const { chromium } = require('playwright');
             ['water-hall-bathroom', 'This is the overview.'],
             ['water-hall-bathroom', 'Here is the sink.'],
             ['water-hall-bathroom', 'This is the doorway.'],
+            ['water-kitchen', 'Kitchen cabinets are dry.'],
             [closetId, 'This closet is beside the bathroom.'],
             ['water-hall-bathroom', 'This is the vanity.']
         ]);
@@ -165,6 +171,9 @@ const { chromium } = require('playwright');
         await sectionDialog.getByRole('button', { name: 'Start section' }).click();
         assert.equal(await picker.inputValue(), daughterRoom);
         assert.equal(await picker.getByRole('option', { name: 'Bedroom · Daughter', exact: true }).count(), 1);
+        await page.locator('#shutter:enabled').waitFor();
+        await page.getByRole('button', { name: 'Stop voice note' }).waitFor();
+        assert.match(await liveNote.inputValue(), /This is the carpeting\.$/);
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await gallery.getByRole('button', { name: 'Bedroom · Daughter · Overview', exact: true }).waitFor();
         await gallery.getByRole('button', { name: 'Bedroom · Daughter · Floor carpeting', exact: true }).waitFor();

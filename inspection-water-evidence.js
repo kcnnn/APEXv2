@@ -18,7 +18,7 @@ const tasks = [
     ['drawer', 'Drawer construction', 'Take a close-up of the drawer box and slide.'],
     ['baseboard', 'Baseboard measurement', 'Photograph the baseboard profile with a readable tape measure.'],
     ['casing', 'Door casing measurement', 'If present, photograph the door casing profile with a readable tape measure.'],
-    ['texture', 'Wall texture', 'Take a close-up showing the wall texture or smooth finish.']
+    ['texture', 'Wall texture', 'Take a close-up of the drywall texture or smooth finish.']
 ].map(([key, label, text]) => ({ key, label, text }));
 
 export const waterEvidenceLabel = key => tasks.find(task => task.key === key)?.label;
@@ -59,12 +59,12 @@ const detailLabels = {
     'Moisture meter reading': ['Moisture meter'],
     'Cabinet hinge': ['Cabinet', 'Hinge'],
     'Drawer construction': ['Cabinet', 'Drawer construction'],
-    'Wall texture': ['Wall', 'Texture']
+    'Wall texture': ['Drywall', 'Texture']
 };
 
 export function waterRoomPhotoLabel(room, subject, area) {
     const bathroom = /\bbathroom\b/i.test(room.label);
-    const underSink = area === 'Under-sink cabinet';
+    const underSink = area === 'Under-sink cabinet' && subject !== 'Wall texture';
     const cabinet = bathroom ? (area === 'Separate cabinet' || subject === 'Storage cabinet' ? 'Storage cabinet' : 'Vanity') : 'Cabinet';
     const location = underSink ? [cabinet, 'Under sink'] : [];
     const detail = (Object.hasOwn(detailLabels, subject) ? detailLabels[subject] : [subject])
@@ -75,7 +75,7 @@ export function waterRoomPhotoLabel(room, subject, area) {
 
 export const waterEvidenceKeys = [...tasks.map(task => task.key), 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
 
-export const waterPhotoInstructions = `For interior water-loss photos, set waterEvidence to an array of qualifying visible evidence tags. Use only the image to verify each tag. A note, filename, or requested photo is never proof. Rules:
+export const waterPhotoInstructions = `For interior photos, set waterEvidence to an array of qualifying visible evidence tags. Use only the image to verify each tag. A note, filename, or requested photo is never proof. Rules:
 overview: a wide room view showing the layout of the room and the relationship between multiple fixtures, walls, or openings. A shot centered on a sink basin and faucet is a Sink detail, even if the countertop, mirror, or cabinet appears around it. A single cabinet, toilet, doorway, plumbing connection or trim detail is also a component shot. For component shots use view Detail or Close-up and give the dominant visible subject. A context shot showing the floor together with doors and walls is a room overview even when the floor occupies most of the frame. For a photo specifically framed to document the floor itself, use Floor carpeting when installed carpet is clearly visible, or Floor otherwise. A loose rug is not installed carpet. Set waterFraming to "room-context" for an overview, "detail" for an isolated subject, or "" if unclear.
 supply-line: the plumbing supply line or connection is clearly visible. Do not infer that it leaked.
 moisture: a moisture meter display with a legible reading. A tight crop of the meter is acceptable. Do not require that the probe contact is visible in the same frame.
@@ -83,7 +83,8 @@ hinge: a close-up of the cabinet hinge and its mounting.
 drawer: a close-up showing drawer construction or hardware such as the box, joints, or slide.
 baseboard: readable tape markings aligned with identifiable baseboard trim. A close-up can show just the trim and scale.
 casing: readable tape markings aligned with identifiable trim around a door opening. A close-up can show just the trim and scale.
-texture: a sharp close-up showing wall texture or a visibly smooth wall finish.
+wall-present: include when any part of an interior wall, drywall or sheetrock is identifiable, even behind fixtures in a wide shot. Do not require damage.
+texture: only a sharp close-up showing surface texture or a visibly smooth wall finish. Use subject "Wall texture" and framing "detail". A wall in an overview qualifies for wall-present only.
 cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. Report a verified measurement or readable meter both as a subject and with its evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Check for every type of evidence visible in the photo, even if no capture purpose or related note is provided. Use the expected subject, provisional label, and notes to understand the intended shot. Flag a different subject only when the image clearly contradicts a specific intended shot, and still return the visible subject when identifiable. A provisional Overview caption by itself does not establish an intended room-wide shot. In a bathroom, label a cabinet with a countertop and sink as Vanity. If the photo shows the plumbing compartment beneath that sink, set waterArea to "Under-sink cabinet". For clearly separate cabinetry without a sink, use Storage cabinet and set waterArea to "Separate cabinet" when it applies, including on hinge or drawer detail shots. Keep under-sink cabinetry outside bathrooms labeled Cabinet. A sink basin and faucet as the dominant subject is still Sink. Use an empty waterArea when the compartment or separate cabinet is uncertain. Return an empty array for waterEvidence if no tag applies.`;
 
 const sourceMentioned = /\b(?:supply (?:line|hose)|shut[ -]?off valve|under[ -]?(?:the )?sink leak|leak(?:ing)? (?:under|beneath) (?:the )?sink)\b/i;
@@ -96,7 +97,7 @@ export function waterNarrationSubject(text) {
         [/\b(?:drawer|drawers|drawer slide)\b/i, 'Drawer construction'],
         [/\bbaseboards?\b.*\b(?:tape|measure|measurement)\b|\b(?:tape|measure|measurement)\b.*\bbaseboards?\b/i, 'Baseboard measurement'],
         [/\b(?:door )?casing\b.*\b(?:tape|measure|measurement)\b|\b(?:tape|measure|measurement)\b.*\bcasing\b/i, 'Door casing measurement'],
-        [/\b(?:wall texture|texture (?:of|on) (?:the )?(?:wall|drywall|sheetrock)|smooth wall)\b/i, 'Wall texture'],
+        [/\b(?:(?:wall|drywall|sheetrock) texture|texture (?:of|on) (?:the )?(?:wall|drywall|sheetrock)|smooth wall)\b/i, 'Wall texture'],
         [sourceMentioned, 'Supply line'],
         [/\bvanity\b/i, 'Vanity'], [/\bcabinet(?:s|ry)?\b/i, 'Cabinet'],
         [/\bbaseboards?\b/i, 'Baseboard'], [/\b(?:door casing|door trim)\b/i, 'Door casing'],
@@ -107,7 +108,7 @@ export function waterNarrationSubject(text) {
     return descriptions.find(([pattern]) => pattern.test(text))?.[1];
 }
 
-export function waterFollowups(room, photos, context, reportedCause, record) {
+export function waterFollowups(room, photos, context, reportedCause, record, signals = []) {
     if (!photos.length && !context && !reportedCause) return [];
     const verified = new Set();
     for (const photo of photos) {
@@ -135,19 +136,21 @@ export function waterFollowups(room, photos, context, reportedCause, record) {
     });
     const reported = pattern => context.split(/[.!?;\n]/).some(clause =>
         pattern.test(clause) && !/\b(?:no|without)\b.*$/i.test(clause.slice(0, clause.search(pattern))));
-    const baseboardPresent = verified.has('baseboard-present') || verified.has('baseboard') || reported(/\bbaseboards?\b/i);
+    const baseboardPresent = verified.has('baseboard-present') || verified.has('baseboard') || signals.includes('baseboard') || reported(/\bbaseboards?\b/i);
+    const cabinet = verified.has('cabinet-present') || signals.includes('cabinet') || reported(/\b(?:vanity|cabinet(?:s|ry)?)\b/i);
     const casingAbsent = /\b(?:no|without)\s+(?:any\s+)?(?:door casing|door trim|casing around the door)\b/i.test(context);
     const conditions = {
         overview: !savedOverview,
-        'supply-line': sourceMentioned.test(reportedCause) || reported(sourceMentioned),
+        'supply-line': sourceMentioned.test(reportedCause) || reported(sourceMentioned) || signals.includes('supply-line'),
         moisture: true,
-        hinge: verified.has('cabinet-present') || verified.has('drawer') || reported(/\b(?:vanity|cabinet(?:s|ry)?)\b/i),
+        hinge: cabinet || verified.has('drawer'),
         drawer: !/\b(?:no drawers?|without drawers?|doors only)\b/i.test(context) &&
-            (verified.has('cabinet-present') || verified.has('hinge') || reported(/\b(?:vanity|cabinet(?:s|ry)?)\b/i)),
+            (cabinet || verified.has('hinge')),
         baseboard: baseboardPresent,
         casing: verified.has('casing-present') ||
-            (!casingAbsent && (baseboardPresent || reported(/\b(?:door casing|door trim)\b/i))),
-        texture: verified.has('wall-present') || reported(/\b(?:wall|drywall|sheetrock)\b/i)
+            (!casingAbsent && (baseboardPresent || signals.includes('casing') || reported(/\b(?:door casing|door trim)\b/i))),
+        texture: verified.has('wall-present') || signals.includes('wall') || reported(/\b(?:walls?|drywall|sheetrock)\b/i)
     };
-    return tasks.filter(task => conditions[task.key] && !verified.has(task.key)).map(task => ({ ...task, item: room, kind: 'water-' + task.key }));
+    return tasks.filter(task => (room.waterRoom || task.key === 'texture') && conditions[task.key] && !verified.has(task.key))
+        .map(task => ({ ...task, item: room, kind: 'water-' + task.key }));
 }
