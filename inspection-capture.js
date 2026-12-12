@@ -380,6 +380,8 @@ function renderFieldEvidence() {
     const tasks = evidenceItem === automatic ? [] : fieldFollowups(evidenceItem, record, photos).filter(task =>
         !(stream && activeFollowup?.text === task.text));
     renderTasks(ui.fieldFollowups, tasks);
+    ui.cameraPrompts.hidden = !tasks.length;
+    ui.cameraPrompts.textContent = tasks.length + (tasks.length === 1 ? ' prompt' : ' prompts');
     const downspout = evidenceItem.elevationKey ? elevationDownspoutEvidence(evidenceItem, record, photos) : null;
     ui.measureDownspout.dataset.location = evidenceItem.id;
     ui.measureDownspout.hidden = !downspout?.usable.length || downspout.visible || downspout.measured ||
@@ -861,7 +863,7 @@ async function selectShot(item, original, followup) {
     ui.deviceCamera.hidden = true;
     render();
     if (stream?.getVideoTracks().some(track => track.readyState === 'live')) {
-        if (followup) revealCamera();
+        revealCamera();
         return;
     }
     if (preferDeviceCamera || !navigator.mediaDevices?.getUserMedia) {
@@ -902,9 +904,9 @@ async function selectShot(item, original, followup) {
 }
 
 function revealCamera() {
-    const dock = ui.captureDock.getBoundingClientRect();
-    const viewportHeight = window.visualViewport?.height || window.innerHeight;
-    if (dock.top < 0 || dock.bottom > viewportHeight) ui.captureDock.scrollIntoView({ block: 'start' });
+    // The viewfinder can be pinned while the section notes are scrolled up.
+    // Scroll the section itself to show the entire frame after choosing a shot.
+    ui.capture.scrollIntoView({ block: 'start' });
 }
 
 // Retaking a photo is temporary. It never changes the adjuster's current room.
@@ -2235,9 +2237,10 @@ function setDictationText(editor, text) {
 }
 
 function showLiveField() {
-    ui.voiceStatus.before(ui.voiceFallback);
+    ui.cameraInfo.before(ui.voiceFallback);
     showVoiceFallback();
     ui.voiceText.readOnly = true;
+    ui.voiceText.placeholder = 'Describe what you see…';
     ui.voiceFallback.dataset.listening = '';
 }
 
@@ -2344,6 +2347,10 @@ ui.shutter.onclick = () => {
     }
 };
 ui.openCamera.onclick = () => selectShot(retake ? captureTarget() : activeItem(), retake, activeFollowup);
+ui.cameraPrompts.onclick = () => {
+    ui.fieldFollowupsTitle.focus({ preventScroll: true });
+    ui.fieldFollowups.scrollIntoView({ block: 'start' });
+};
 ui.closeCamera.onclick = () => {
     if (retake) return showReview();
     stopCamera();
