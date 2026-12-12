@@ -120,18 +120,17 @@ function fieldCapturePreferences() {
     if (saved !== null) {
         try {
             const preferences = JSON.parse(saved);
-            return { ai: preferences?.ai === true, aiVoice: preferences?.aiVoice === true };
+            return { aiVoice: preferences?.aiVoice === true };
         } catch {
-            return { ai: false, aiVoice: false };
+            return { aiVoice: false };
         }
     }
     const legacy = readInspectionRecord().notes.fieldCapture;
-    return { ai: legacy?.ai === true, aiVoice: legacy?.aiVoice === true };
+    return { aiVoice: legacy?.aiVoice === true };
 }
 
 function setFieldCapturePreferences(preferences) {
     localStorage.setItem(FIELD_CAPTURE_PREFERENCES_KEY, JSON.stringify({
-        ai: preferences.ai === true,
         aiVoice: preferences.aiVoice === true
     }));
 }
@@ -142,7 +141,7 @@ window.InspectionStore = {
     startNew() {
         if (localStorage.getItem(FIELD_CAPTURE_PREFERENCES_KEY) === null) {
             const previous = fieldCapturePreferences();
-            if (previous.ai || previous.aiVoice) setFieldCapturePreferences(previous);
+            if (previous.aiVoice) setFieldCapturePreferences(previous);
         }
         writeInspectionRecord({ startedAt: new Date().toISOString(), photos: {}, absences: {}, notes: {} });
     },

@@ -67,7 +67,7 @@
             <p id="measuredDownspout" hidden>Downspout measurement recorded</p>
             <div id="photoCheckStatus" hidden>
                 <span id="photoCheckMessage" role="status"></span>
-                <a id="photoCheckSettings"></a>
+                <a id="photoCheckSettings" href="api-setup.html?return=inspection-capture.html">Configure OpenAI for photo checks</a>
                 <button id="photoCheckRetry" type="button" hidden>Retry photo checks</button>
             </div>
             <div class="note-entry">
@@ -111,16 +111,15 @@
         </section>
         <details id="settings">
             <summary>Background review settings</summary>
-            <p>These choices apply to new inspections in this browser.</p>
-            <label><input id="aiReview" type="checkbox"> Use OpenAI to label and check field photos</label>
+            <p>When an OpenAI key is configured, APEX sends field photos to OpenAI for automatic labeling and quality checks.</p>
             <label><input id="aiVoice" type="checkbox"> Use OpenAI to transcribe queued voice recordings</label>
             <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
             <p id="aiPreferenceStatus" role="status"></p>
             <p id="offlineStatus" role="status"></p>
         </details>
     </main>
-    <script src="inspection-store.js?v=6"></script>
+    <script src="inspection-store.js?v=7"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=18"></script>
+    <script type="module" src="inspection-capture.js?v=19"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

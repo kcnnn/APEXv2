@@ -36,7 +36,7 @@ export async function checkRiskPhoto(recordId) {
     const store = window.InspectionStore;
     const record = store.get();
     const entry = currentRiskPhoto(record);
-    if (!entry || record.id !== recordId || !store.fieldCapturePreferences().ai ||
+    if (!entry || record.id !== recordId ||
         !navigator.onLine || !window.isAPIKeyConfigured()) return;
     const [id, photo] = entry;
     const prior = riskPhotoReview(record, photo);
@@ -46,7 +46,7 @@ export async function checkRiskPhoto(recordId) {
     const current = () => {
         const latest = store.get();
         const active = currentRiskPhoto(latest);
-        return latest.id === recordId && store.fieldCapturePreferences().ai &&
+        return latest.id === recordId && window.isAPIKeyConfigured() &&
             active?.[0] === id && active[1].revision === photo.revision;
     };
     const key = 'fieldPhotoReview:' + photo.revision;

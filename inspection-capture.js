@@ -3,7 +3,7 @@ import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
 import { gableAssumption } from './inspection-roof-form.js';
-import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js?v=2';
+import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js?v=3';
 
 const store = window.InspectionStore;
 const initial = store.get();
@@ -119,7 +119,6 @@ function render() {
     ui.progressText.textContent = ui.reviewProgress.textContent = progress;
     if (reviewShown) ui.gableAssumption.textContent = gableAssumption(store.get());
     ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
-    ui.aiReview.checked = session.ai;
     ui.aiVoice.checked = !!session.aiVoice;
     renderVoiceSetup();
     renderCamera();
@@ -216,7 +215,7 @@ function fieldFollowups(item, record, photos) {
     const awaitingReview = (kind, target) => usable.some(photo => {
         if (photo.fieldCaptureTask !== kind || (target && photo.fieldCaptureDamage !== target) || photo.qualityWarning) return false;
         const check = record.notes['fieldPhotoReview:' + photo.revision];
-        return !session.ai || check?.version !== photoCheckVersion(item) ||
+        return !window.isAPIKeyConfigured() || check?.version !== photoCheckVersion(item) ||
             check.subjectId !== item.id;
     });
     const tasks = damageTargets(context).filter(target =>
@@ -290,20 +289,13 @@ function renderPhotoCheckStatus(record, photos, item) {
     const configured = window.isAPIKeyConfigured();
     const failure = current.map(photo => record.notes['fieldPhotoReview:' + photo.revision])
         .find(check => check?.version === photoCheckVersion(item) && check.subjectId === item.id && check.failed);
-    if (session.ai && configured && !failure) return;
+    if (configured && !failure) return;
     ui.photoCheckStatus.hidden = false;
-    ui.photoCheckRetry.hidden = !(configured && session.ai && failure && failure.status !== 401 && failure.status !== 403);
+    ui.photoCheckRetry.hidden = !configured || failure?.status === 401 || failure?.status === 403;
     ui.photoCheckMessage.textContent = failure?.status === 429 ? 'OpenAI is limiting photo checks.'
         : failure?.status === 401 || failure?.status === 403 ? 'OpenAI rejected the photo check request.'
             : failure ? 'A photo check couldn’t finish.' : '';
     ui.photoCheckSettings.hidden = !ui.photoCheckRetry.hidden;
-    ui.photoCheckSettings.textContent = !configured || failure?.status === 401 || failure?.status === 403
-        ? 'Set up OpenAI for photo checks' : 'Turn on photo checks';
-    ui.photoCheckSettings.href = !configured || failure?.status === 401 || failure?.status === 403
-        ? 'api-setup.html?return=inspection-capture.html' : '#settings';
-    ui.photoCheckSettings.onclick = () => {
-        if (ui.photoCheckSettings.getAttribute('href') === '#settings') ui.settings.open = true;
-    };
 }
 
 function renderExceptions(photos) {
@@ -321,7 +313,7 @@ function renderExceptions(photos) {
         if (subject === risk.id ? photo.id !== latestRiskId : retaken.has(photo.id)) continue;
         const check = subject === risk.id ? riskPhotoReview(record, photo) : checks['fieldPhotoReview:' + photo.revision];
         const label = photo.guidedLabel || photo.label;
-        const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (session.ai && check?.subjectId === subject ? check.issue : '');
+        const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (check?.subjectId === subject ? check.issue : '');
         if (check?.subjectId !== subject || check.failed) unchecked++;
         if (issue) exceptions.push({ photo, number, issue });
     }
@@ -341,9 +333,10 @@ function renderExceptions(photos) {
         li.append(button);
         return li;
     }));
-    ui.reviewStatus.textContent = session.ai && unchecked
-        ? !navigator.onLine ? 'AI labeling will resume when you reconnect.'
-            : aiJobs.size ? 'Photo checks are running.' : 'Some photo checks are unavailable. Check OpenAI settings and reopen review to retry.'
+    ui.reviewStatus.textContent = unchecked
+        ? !window.isAPIKeyConfigured() ? 'Configure OpenAI to check your saved photos.'
+            : !navigator.onLine ? 'AI labeling will resume when you reconnect.'
+                : aiJobs.size ? 'Photo checks are running.' : 'Some photo checks are unavailable. Check OpenAI settings and reopen review to retry.'
         : '';
 }
 
@@ -571,11 +564,11 @@ async function checkPhoto(item, photo, context) {
     let responseStatus;
     try {
         const source = await photoReviewImage(store, photo);
-        if (!session.ai || !navigator.onLine || store.get().id !== recordId) return;
+        if (!window.isAPIKeyConfigured() || !navigator.onLine || store.get().id !== recordId) return;
         const { mediaType, base64Data } = window.parseDataUrl(source);
         const edges = item.elevationKey && !photo.fieldCaptureTask
             ? await store.getPhoto(photo.id).then(original => elevationEdgeImages(original || source)).catch(() => []) : [];
-        if (!session.ai || !navigator.onLine || store.get().id !== recordId) return;
+        if (!window.isAPIKeyConfigured() || !navigator.onLine || store.get().id !== recordId) return;
         const response = await window.sendOpenAIRequest({
             apiKey: window.getAPIKey(), signal: AbortSignal.timeout(30000),
             payload: {
@@ -600,7 +593,7 @@ async function checkPhoto(item, photo, context) {
             !existingDownspout.visible && await scanElevationDownspout(mediaType, base64Data, edges));
         const latest = store.get();
         const currentPhoto = latest.photos[photo.id];
-        if (!session.ai || latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
+        if (latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
             currentPhoto.fieldCaptureShot !== photo.fieldCaptureShot ||
             photoContext(latest, photo, item) !== context) return;
         const viewLabel = view === 'Overview' && !subject ? ['Overview']
@@ -643,7 +636,7 @@ async function checkPhoto(item, photo, context) {
 }
 
 async function scanElevationDownspout(mediaType, base64Data, edges) {
-    if (!session.ai || !navigator.onLine || store.get().id !== recordId) return false;
+    if (!window.isAPIKeyConfigured() || !navigator.onLine || store.get().id !== recordId) return false;
     try {
         const response = await window.sendOpenAIRequest({
             apiKey: window.getAPIKey(), signal: AbortSignal.timeout(20000),
@@ -667,13 +660,13 @@ let checkingPhotos = false;
 let checkRequested = false;
 let retryRequested = false;
 async function checkSavedPhotos(retry = false) {
-    if (!session.ai || !navigator.onLine || !window.isAPIKeyConfigured()) return;
+    if (!navigator.onLine || !window.isAPIKeyConfigured()) return;
     checkRequested = true;
     retryRequested ||= retry;
     if (checkingPhotos) return;
     checkingPhotos = true;
     try {
-        while (checkRequested && session.ai && navigator.onLine) {
+        while (checkRequested && navigator.onLine && window.isAPIKeyConfigured()) {
             checkRequested = false;
             const retryFailed = retryRequested;
             retryRequested = false;
@@ -681,7 +674,7 @@ async function checkSavedPhotos(retry = false) {
             const retaken = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
             for (const photo of photos) {
                 const record = store.get();
-                if (!session.ai || !navigator.onLine || record.id !== recordId) return;
+                if (!window.isAPIKeyConfigured() || !navigator.onLine || record.id !== recordId) return;
                 if (record.photos[photo.id]?.revision !== photo.revision) continue;
                 const item = subjectFor(photo.fieldCaptureShot);
                 if (item === risk ? currentRiskPhoto(record)?.[0] !== photo.id : retaken.has(photo.id)) continue;
@@ -1099,16 +1092,15 @@ ui.openingFallback.onsubmit = event => {
 };
 function applyBackgroundReviewPreferences() {
     const preferences = store.fieldCapturePreferences();
-    if (session.ai === preferences.ai && session.aiVoice === preferences.aiVoice) return;
-    Object.assign(session, preferences);
+    if (session.aiVoice === preferences.aiVoice) return;
+    session.aiVoice = preferences.aiVoice;
     render();
-    void checkSavedPhotos(true);
     void transcribeSavedNotes();
 }
 
 function saveBackgroundReviewPreferences() {
     try {
-        store.setFieldCapturePreferences({ ai: ui.aiReview.checked, aiVoice: ui.aiVoice.checked });
+        store.setFieldCapturePreferences({ aiVoice: ui.aiVoice.checked });
         applyBackgroundReviewPreferences();
         ui.aiPreferenceStatus.textContent = '';
     } catch {
@@ -1117,7 +1109,7 @@ function saveBackgroundReviewPreferences() {
     }
 }
 
-ui.aiReview.onchange = ui.aiVoice.onchange = saveBackgroundReviewPreferences;
+ui.aiVoice.onchange = saveBackgroundReviewPreferences;
 window.addEventListener('storage', event => {
     if (event.key === 'apex_field_capture_preferences_v1' || event.key === null) applyBackgroundReviewPreferences();
 });

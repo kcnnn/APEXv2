@@ -1,5 +1,5 @@
 import { gableAssumption } from './inspection-roof-form.js';
-import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto } from './inspection-risk-photo.js?v=2';
+import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto } from './inspection-risk-photo.js?v=3';
 
 const summaryPanel = document.getElementById('reviewObservationSummary');
 const summaryBody = document.getElementById('reviewSummaryBody');
@@ -106,10 +106,10 @@ function refreshReportSummary() {
     const riskStatus = document.getElementById('reportRiskStatus');
     const activeRisk = currentRiskPhoto(record)?.[1];
     const check = activeRisk && riskPhotoReview(record, activeRisk);
-    const aiEnabled = InspectionStore.fieldCapturePreferences().ai;
-    const riskIssue = activeRisk?.qualityWarning || (aiEnabled ? check?.issue : '');
+    const riskIssue = activeRisk?.qualityWarning || check?.issue;
     riskStatus.textContent = riskIssue ? `Risk photo needs a retake. ${riskIssue}`
-        : activeRisk && aiEnabled && (!check || check.failed) ? 'Risk photo quality check pending.' : '';
+        : activeRisk && (!check || check.failed) ? (isAPIKeyConfigured()
+            ? 'Risk photo quality check pending.' : 'Configure OpenAI to check the saved Risk photo.') : '';
     riskStatus.hidden = !riskStatus.textContent;
     const entries = reportObservations(record);
     const signature = JSON.stringify([record.id, entries]);
