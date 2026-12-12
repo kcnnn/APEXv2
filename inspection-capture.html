@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=19">
+    <link rel="stylesheet" href="inspection-capture.css?v=20">
 </head>
 <body>
     <main>
@@ -12,6 +12,10 @@
             <a href="index.html" class="brand">APEX<span>.</span></a>
             <a href="inspection-workspace.html">Detailed workspace</a>
         </header>
+        <div id="appUpdate" role="status" hidden>
+            <span id="appUpdateStatus">APEX update ready.</span>
+            <button id="reloadApp" type="button">Reload app</button>
+        </div>
         <section id="setup">
             <h1>Start field capture</h1>
             <p id="claimAddress"></p>
@@ -169,6 +173,6 @@
     </main>
     <script src="inspection-store.js?v=13"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=39"></script>
-<script type="module" src="apex-offline-register.js"></script></body>
+    <script type="module" src="inspection-capture.js?v=40"></script>
+<script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

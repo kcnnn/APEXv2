@@ -2063,6 +2063,24 @@ ui.clarifyPhotoLocation.onclick = () => {
     prepareLocationClarification(note);
     ui.voiceText.focus();
 };
+ui.reloadApp.onclick = async () => {
+    const unsavedText = editor => !editor.closest('[hidden]') && !editor.readOnly && editor.value.trim();
+    if (recognition || recording || cameraVoiceActive || opening || saving || encoding ||
+        unsavedText(ui.voiceText) || unsavedText(ui.openingText)) {
+        ui.appUpdateStatus.textContent = 'Finish recording or save your note before reloading.';
+        return;
+    }
+    ui.reloadApp.disabled = true;
+    try {
+        await store.flush();
+        const updated = new URL(location.href);
+        updated.searchParams.set('apex-update', Date.now());
+        location.replace(updated.href);
+    } catch {
+        ui.appUpdateStatus.textContent = 'An inspection item is still saving. Try again.';
+        ui.reloadApp.disabled = false;
+    }
+};
 ui.reviewButton.onclick = showReview;
 ui.backButton.onclick = () => {
     reviewShown = false;

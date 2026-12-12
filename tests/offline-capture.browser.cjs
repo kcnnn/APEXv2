@@ -132,6 +132,47 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await page.getByRole('link', { name: 'Open inspection record' }).click();
         assert.equal(await page.getByText(assumption, { exact: true }).count(), 0);
+
+        await context.setOffline(false);
+        await page.goto(url);
+        await page.getByRole('button', { name: 'Type a note' }).click();
+        const unsaved = 'Saved before the app refresh.';
+        await page.getByLabel('Field note', { exact: true }).fill(unsaved);
+        await page.evaluate(() => {
+            const worker = navigator.serviceWorker;
+            Object.defineProperty(worker, 'controller', { configurable: true, value: {} });
+            worker.dispatchEvent(new Event('controllerchange'));
+            delete worker.controller;
+        });
+        const reload = page.getByRole('button', { name: 'Reload app' });
+        await reload.click();
+        await page.getByText('Finish recording or save your note before reloading.').waitFor();
+        await page.getByRole('button', { name: 'Save note', exact: true }).click();
+        await reload.click();
+        await page.waitForURL(/apex-update=/);
+        await page.locator('#progressText').getByText('5 photos captured').waitFor();
+        const savedRecord = await page.evaluate(() => InspectionStore.get().id);
+
+        // Simulate a stale offline shell and recover using the fresh same-origin URL.
+        await page.evaluate(async url => {
+            const name = (await caches.keys()).find(key => key.startsWith('apex-inspection-shell-'));
+            const cache = await caches.open(name);
+            await cache.put(url, new Response('<!doctype html><p>Old cached section picker</p>', {
+                headers: { 'Content-Type': 'text/html' }
+            }));
+        }, url);
+        await context.setOffline(true);
+        await page.goto(url);
+        await page.getByText('Old cached section picker').waitFor();
+        await context.setOffline(false);
+        await page.goto(url + '?apex-update=section-picker');
+        await page.getByRole('button', { name: 'New section', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'New section' });
+        assert.equal(await dialog.getByRole('textbox').isVisible(), false);
+        assert.equal(await page.evaluate(() => InspectionStore.get().id), savedRecord);
+        await page.locator('#progressText').getByText('5 photos captured').waitFor();
+        assert.ok(await page.evaluate(text => Object.values(InspectionStore.get().observations)
+            .some(note => note.details === text), unsaved));
         assert.deepEqual(errors, []);
         console.log('Offline reload, uploads, reassignment, recorded voice and reconnect labeling passed.');
     } finally {

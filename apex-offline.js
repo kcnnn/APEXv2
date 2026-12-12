@@ -1,4 +1,4 @@
-const cacheName = 'apex-inspection-shell-38';
+const cacheName = 'apex-inspection-shell-39';
 const shell = [
     'index.html', 'home.css', 'home.js',
     'inspection-capture.html', 'inspection-capture.css', 'inspection-capture.js', 'inspection-roof-form.js', 'inspection-risk-photo.js', 'inspection-damage-notes.js', 'inspection-downspout-evidence.js', 'inspection-water-evidence.js',
@@ -36,7 +36,8 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
         const cache = await caches.open(cacheName);
         try {
-            const response = await fetch(event.request);
+            // The shell can update even while the browser still has an older HTTP cache entry.
+            const response = await fetch(event.request, { cache: 'no-cache' });
             if (!response.ok) return (await cache.match(key)) || response;
             try { await cache.put(key, response.clone()); }
             catch { /* Cached quota does not prevent online capture. */ }

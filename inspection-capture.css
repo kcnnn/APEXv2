@@ -220,3 +220,11 @@ p:empty { display: none; }
         margin-block: 0;
     }
 }
+
+#appUpdate:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    margin-top: .6rem;
+}
