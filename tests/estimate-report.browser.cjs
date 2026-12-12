@@ -12,6 +12,28 @@ const { chromium } = require('playwright');
         await page.evaluate(() => {
             const store = window.InspectionStore;
             store.saveObservation({
+                section: 'Miscellaneous', location: 'Bathroom', details: 'Water staining under the sink.'
+            });
+            store.sectionState('Roof overview', 'not-started');
+        });
+        const sections = page.locator('#reviewContent .review-section h2');
+        assert.deepEqual(await sections.allTextContents(), ['Miscellaneous']);
+        const [bathroomReport] = await Promise.all([
+            page.waitForEvent('download'),
+            page.getByRole('button', { name: 'Download report' }).click()
+        ]);
+        const bathroomHtml = await readFile(await bathroomReport.path(), 'utf8');
+        assert.match(bathroomHtml, /Water staining under the sink/);
+        assert.doesNotMatch(bathroomHtml, /<h2>(Roof edge|Roof overview|Elevations|Shingles)<\/h2>/);
+        await page.evaluate(() => {
+            InspectionStore.note('insuredInterview', { damageNotes: 'Insured reported water under the sink.' });
+            InspectionStore.markNotPresent('Accessories', 'Gutter guard', 'No gutter guard present.');
+        });
+        await page.getByRole('heading', { name: 'Insured discussion' }).waitFor();
+        await page.getByRole('heading', { name: 'Gutter guard' }).waitFor();
+        await page.evaluate(() => {
+            const store = window.InspectionStore;
+            store.saveObservation({
                 id: 'scope', section: 'Elevations', location: 'Front elevation',
                 details: 'The downspout is plastic. Replace three gutter splashguards.'
             });
@@ -21,13 +43,17 @@ const { chromium } = require('playwright');
             });
             store.saveObservation({
                 id: 'uncoded', section: 'Roof edge', location: 'Left elevation',
-                details: 'Replace 16 linear feet of gutter.'
+                details: 'Replace 16 linear feet of gutter.',
+                aiReview: { status: 'needs_detail', summary: 'Gutter profile needs a close-up.', checks: [] }
             });
             store.saveObservation({
                 id: 'finding', section: 'Elevations',
                 details: 'Downspout is plastic and painted. Mechanical dent on door.'
             });
         });
+        await sections.getByText('Roof edge', { exact: true }).waitFor();
+        await page.locator('[data-section="Roof edge"] article.review-note article.review-note')
+            .getByText(/Gutter profile needs a close-up/).waitFor();
         const cards = page.locator('#estimateRows article');
         const known = cards.filter({ hasText: 'Replace three' });
         await known.getByRole('heading', { name: /SFG GSG/ }).waitFor();

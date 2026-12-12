@@ -19,7 +19,9 @@ function renderInspectionReview() {
         }
         const sectionNotes = notes.filter(note => note.section === section);
         const sectionAbsences = absences.filter(item => item.section === section);
-        return `<section class="review-section"><div class="review-heading"><h2>${escape(section)}</h2><a class="review-edit" href="${escape(InspectionField.guidedUrl({ section }))}">Open stage ↗</a></div><p class="muted">Documentation: ${escape(InspectionField.sectionProgress(record, section))}</p>
+        const interview = section === 'Interview' ? record.notes.insuredInterview?.damageNotes : '';
+        if (!sectionPhotos.length && !sectionNotes.length && !sectionAbsences.length && !interview?.trim()) return '';
+        return `<section class="review-section" data-section="${escape(section)}"><div class="review-heading"><h2>${escape(section)}</h2><a class="review-edit" href="${escape(InspectionField.guidedUrl({ section }))}">Open stage ↗</a></div><p class="muted">Documentation: ${escape(InspectionField.sectionProgress(record, section))}</p>
             <div class="review-grid">${sectionPhotos.map(([id, photo]) => `<article class="review-photo">${photo.thumbnail ? `<button type="button" class="review-image" data-open-photo="${escape(id)}"><img src="${escape(photo.thumbnail)}" data-photo="${escape(id)}" alt="${escape(photoLabel(photo))}"></button>` : '<p>Photo preview unavailable</p>'}<h3>${escape(photoLabel(photo))}</h3><p>Recorded ${new Date(photo.capturedAt).toLocaleString()}</p><p>${photo.storageStatus === 'failed' ? 'Original save failed' : photo.originalKey ? 'Original stored on this device' : 'Legacy thumbnail only'}</p>${deleteControl('photos',id,photoLabel(photo))}</article>`).join('')}${sectionAbsences.map(item => `<article class="review-absence"><h3>${escape(item.label)}</h3><p>${escape(item.note)}</p></article>`).join('')}</div>
             ${sectionNotes.map(note => `<article class="review-note"><span class="eyebrow">INSPECTOR OBSERVATION${note.dictated ? ' · DICTATED TEXT INCLUDED' : ''}</span><p>${escape(narrative(note))}</p>${note.audioPending ? '<p class="muted">Voice recording awaiting transcription in Field Capture.</p>' : ''}${note.photoId ? `<small>Linked photo: ${escape(photoLabel(record.photos[note.photoId] || {}) || 'No longer in record')}</small>` : ''}<p class="muted">Updated ${new Date(note.updatedAt).toLocaleString()}</p>${deleteControl('observations',note.id,note.location || note.component || 'Inspection note')}</article>`).join('')}
             ${sectionNotes.filter(note => note.equipmentResearch).map(note => {
@@ -31,8 +33,8 @@ function renderInspectionReview() {
                 return `<article class="review-note"><span class="eyebrow">ROOF ACCESSORY RESEARCH</span><p>${escape(labels[r.matchStatus] || labels.unidentified)}${r.model?` · ${escape(r.model)}`:''}</p><p>${escape(r.evidence || 'No additional identification evidence recorded.')}</p><p>Identification does not establish replacement compatibility.</p>${r.findings.map(f=>`<p>${escape(f.text)}</p>${f.sources.map(s=>{let safe=false;try{const u=new URL(s.url);safe=u.protocol==='https:'&&!u.username&&!u.password;}catch{}return safe?`<p>Source: <a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.title)}</a></p>`:'';}).join('')}`).join('')}<small>Researched ${escape(r.retrievedAt)} · Accepted ${escape(r.acceptedAt)}</small></article>`;
             }).join('')}
             ${sectionNotes.filter(note => note.aiReview).map(note => `<article class="review-note"><span class="eyebrow">AI PHOTO REVIEW · ${escape(note.location || '')} · ${escape(note.component || '')}</span><p>${escape(note.aiReview.status.replaceAll('_', ' '))}: ${escape(note.aiReview.summary)}</p><ul>${note.aiReview.checks.map(item => `<li>${escape(item)}</li>`).join('')}</ul><small>Linked photo: ${escape(photoLabel(record.photos[note.photoId] || {}) || 'No longer in record')}</small></article>`).join('')}
-            ${section === 'Interview' && record.notes.insuredInterview?.damageNotes ? `<article class="review-note"><h3>Insured discussion</h3><p>${escape(record.notes.insuredInterview.damageNotes)}</p></article>` : ''}
-            ${!sectionPhotos.length && !sectionNotes.length && !sectionAbsences.length ? '<p class="muted">Nothing recorded in this section yet.</p>' : ''}</section>`;
+            ${interview?.trim() ? `<article class="review-note"><h3>Insured discussion</h3><p>${escape(interview)}</p></article>` : ''}
+            </section>`;
     }).join('');
     groupReviewCards(record);
     const deleted=Object.entries(record.deletedItems || {});
@@ -45,9 +47,8 @@ function groupReviewCards(record) {
     root.querySelectorAll('[data-delete-kind="observations"]').forEach(button=>noteCards.set(button.dataset.deleteId,button.closest('.review-note')));
     // Match the rendered section lists before moving them, so each separate
     // AI/research record stays attached to its own observation, not just a title.
-    [...root.querySelectorAll('.review-section')].forEach((section,index)=>{
-        const name=InspectionField.sections[index][0];
-        const notes=Object.values(record.observations).filter(n=>n.section===name);
+    root.querySelectorAll('.review-section').forEach(section=>{
+        const notes=Object.values(record.observations).filter(n=>n.section===section.dataset.section);
         const equipment=[...section.querySelectorAll('.review-note')].filter(el=>el.querySelector('.eyebrow')?.textContent.startsWith('ACCEPTED EQUIPMENT RESEARCH'));
         const reviews=[...section.querySelectorAll('.review-note')].filter(el=>el.querySelector('.eyebrow')?.textContent.startsWith('AI PHOTO REVIEW'));
         notes.filter(n=>n.equipmentResearch).forEach((note,i)=>{if(equipment[i])noteCards.get(note.id)?.append(equipment[i]);});
