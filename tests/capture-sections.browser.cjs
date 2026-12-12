@@ -1,0 +1,102 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+(async () => {
+    const browser = await chromium.launch({
+        ...(process.env.APEX_CHROMIUM ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' }),
+        args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+    });
+    try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 720 } });
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.addInitScript(() => {
+            window.SpeechRecognition = class {
+                start() {
+                    this.onstart();
+                    window.narrate = transcript => this.onresult({
+                        results: [Object.assign([{ transcript }], { isFinal: true })]
+                    });
+                }
+                stop() { setTimeout(() => this.onend(), 75); }
+            };
+        });
+        const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
+        await page.goto(url);
+        await page.getByRole('button', { name: 'Type opening note' }).click();
+        await page.getByLabel('Opening note', { exact: true }).fill('Water loss in the hall bathroom.');
+        await page.getByRole('button', { name: 'Use this note' }).click();
+        const picker = page.getByLabel('Go to section', { exact: true });
+        const open = page.getByRole('button', { name: 'Open camera' });
+        const shutter = page.getByRole('button', { name: 'Take photo', exact: true });
+        const takePhoto = async count => {
+            await shutter.click();
+            await page.locator('#progressText').getByText(count + (count === 1 ? ' photo captured' : ' photos captured'), { exact: true }).waitFor();
+        };
+        const narrate = async text => {
+            await page.getByText('Listening…', { exact: true }).waitFor();
+            await page.evaluate(text => window.narrate(text), text);
+        };
+
+        assert.equal(await picker.inputValue(), 'water-hall-bathroom');
+        await open.click();
+        await narrate('This is the overview.');
+        await takePhoto(1);
+        await page.getByRole('button', { name: 'Stop voice note' }).click();
+        await page.getByText('Voice note saved.', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Start voice note' }).click();
+        await narrate('Here is the sink.');
+        assert.match(await page.getByLabel('Field note', { exact: true }).inputValue(), /This is the overview.*\nHere is the sink/);
+        await takePhoto(2);
+        await page.getByRole('button', { name: 'Close camera' }).click();
+        await open.click();
+        await narrate('This is the doorway.');
+        await takePhoto(3);
+
+        const createSection = async name => {
+            await page.getByRole('button', { name: 'New section' }).click();
+            await page.getByLabel('Section name').fill(name);
+            await page.getByRole('button', { name: 'Start section' }).click();
+            await page.getByRole('dialog', { name: 'New section' }).waitFor({ state: 'hidden' });
+        };
+        await createSection('Utility closet');
+        await page.locator('#cameraTarget').getByText('Utility closet', { exact: true }).waitFor();
+        const closetId = await picker.inputValue();
+        await open.click();
+        await narrate('This closet is beside the bathroom.');
+        await takePhoto(4);
+        await picker.selectOption('water-hall-bathroom');
+        await page.locator('#cameraTarget').getByText('Hall bathroom', { exact: true }).waitFor();
+        await open.click();
+        await narrate('This is the vanity.');
+        await takePhoto(5);
+        await page.getByRole('button', { name: 'Close camera' }).click();
+        await page.getByText('Voice note saved.', { exact: true }).waitFor();
+        await page.reload();
+        assert.equal(await picker.inputValue(), 'water-hall-bathroom');
+
+        const { photos, notes } = await page.evaluate(() => {
+            const record = InspectionStore.get();
+            return {
+                photos: Object.values(record.photos).map(photo => photo.fieldCaptureShot),
+                notes: Object.values(record.observations).filter(note => note.fieldCaptureShot)
+                    .map(note => [note.fieldCaptureShot, note.details])
+            };
+        });
+        assert.deepEqual(photos, ['water-hall-bathroom', 'water-hall-bathroom', 'water-hall-bathroom', closetId, 'water-hall-bathroom']);
+        assert.deepEqual(notes, [
+            ['water-hall-bathroom', 'This is the overview.'],
+            ['water-hall-bathroom', 'Here is the sink.'],
+            ['water-hall-bathroom', 'This is the doorway.'],
+            [closetId, 'This closet is beside the bathroom.'],
+            ['water-hall-bathroom', 'This is the vanity.']
+        ]);
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        const gallery = page.locator('#reviewThumbnails');
+        assert.equal(await gallery.locator('section').filter({ has: page.getByRole('heading', { name: 'Hall bathroom', exact: true }) }).locator('img').count(), 4);
+        assert.equal(await gallery.locator('section').filter({ has: page.getByRole('heading', { name: 'Utility closet', exact: true }) }).locator('img').count(), 1);
+        assert.deepEqual(errors, []);
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

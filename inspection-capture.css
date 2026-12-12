@@ -17,7 +17,7 @@ header, .capture-heading {
     justify-content: space-between;
     gap: .75rem;
 }
-.capture-toolbar { padding: .45rem 0; }
+.capture-toolbar { padding: .45rem 0; flex-wrap: wrap; }
 .screen-reader-only {
     position: absolute;
     width: 1px;
@@ -154,7 +154,7 @@ p:empty { display: none; }
 #voiceFallback[data-listening] textarea { height: 3.25rem; min-height: 0; resize: none; }
 #voiceFallback[data-listening] button, #voiceFallback[data-listening] small { display: none; }
 
-#reviewThumbnails { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .55rem; }
+.review-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .55rem; }
 .review-thumbnail {
     display: grid;
     align-content: start;
@@ -178,3 +178,12 @@ p:empty { display: none; }
 
 #reviewAssignRoom { margin-top: .75rem; }
 #reviewRoomChoice { min-height: 48px; font: inherit; }
+
+#reviewThumbnails > section + section { margin-top: 1.25rem; }
+#reviewThumbnails h3 { margin: 0 0 .4rem; font-size: 1rem; }
+#captureSections { margin-top: 1rem; display: grid; gap: .35rem; }
+.section-controls { display: flex; flex-wrap: wrap; gap: .5rem; }
+#sectionPicker, #newSectionName {
+    min-width: 0; min-height: 48px; padding: .45rem; font: inherit;
+    border: 1px solid #b7b7b3; border-radius: .55rem; background: white;
+}

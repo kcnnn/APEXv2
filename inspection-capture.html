@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=16">
+    <link rel="stylesheet" href="inspection-capture.css?v=17">
 </head>
 <body>
     <main>
@@ -33,7 +33,10 @@
             <h1 class="screen-reader-only">Field capture</h1>
             <div class="capture-heading capture-toolbar">
                 <strong id="progressText" aria-live="polite"></strong>
-                <button id="reviewButton" type="button">Review</button>
+                <div class="section-controls">
+                    <button id="newCaptureSection" type="button">New section</button>
+                    <button id="reviewButton" type="button">Review</button>
+                </div>
             </div>
             <p id="connectionStatus" role="status"></p>
             <div class="capture-dock" id="captureDock">
@@ -92,6 +95,10 @@
                 <button id="automaticLocation" type="button" hidden>Use location from notes</button>
                 <div id="subjects"></div>
             </details>
+            <nav id="captureSections" aria-label="Inspection sections">
+                <label for="sectionPicker">Go to section</label>
+                <select id="sectionPicker"></select>
+            </nav>
             <input id="nativePhoto" type="file" accept="image/*" capture="environment" hidden>
             <input id="filePhoto" type="file" accept="image/*,.heic,.heif" hidden>
         </section>
@@ -128,6 +135,19 @@
             <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
             <p id="offlineStatus" role="status"></p>
         </details>
+        <dialog id="newSectionDialog" aria-labelledby="newSectionTitle">
+            <h2 id="newSectionTitle">New section</h2>
+            <form id="newSectionForm">
+                <label for="newSectionName">Section name</label>
+                <input id="newSectionName" list="sectionNames" maxlength="80" required>
+                <datalist id="sectionNames"></datalist>
+                <p id="sectionStatus" role="status"></p>
+                <div class="section-controls">
+                    <button type="submit">Start section</button>
+                    <button id="cancelSection" type="button">Cancel</button>
+                </div>
+            </form>
+        </dialog>
         <dialog id="reviewPhotoDialog" aria-labelledby="reviewPhotoTitle">
             <div class="capture-heading">
                 <h2 id="reviewPhotoTitle"></h2>
@@ -146,6 +166,6 @@
     </main>
     <script src="inspection-store.js?v=13"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=36"></script>
+    <script type="module" src="inspection-capture.js?v=37"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

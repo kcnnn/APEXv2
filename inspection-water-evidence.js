@@ -67,7 +67,7 @@ const detailLabels = {
 };
 
 export function waterRoomPhotoLabel(room, subject, area) {
-    const bathroom = room.id.endsWith('bathroom');
+    const bathroom = /\bbathroom\b/i.test(room.label);
     const underSink = area === 'Under-sink cabinet';
     const cabinet = bathroom ? (area === 'Separate cabinet' || subject === 'Storage cabinet' ? 'Storage cabinet' : 'Vanity') : 'Cabinet';
     const location = underSink ? [cabinet, 'Under sink'] : [];
