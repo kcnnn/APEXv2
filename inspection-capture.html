@@ -132,10 +132,15 @@
             <p id="reviewPhotoStatus" role="status"></p>
             <label for="reviewPhotoLocation">Photo location</label>
             <select id="reviewPhotoLocation"></select>
+            <form id="confirmWaterEvidence" hidden>
+                <label for="waterEvidenceChoice">Confirm what is readable in this photo</label>
+                <select id="waterEvidenceChoice"><option value="">Choose evidence</option></select>
+                <button id="saveWaterEvidence" type="submit" disabled>Confirm evidence</button>
+            </form>
         </dialog>
     </main>
     <script src="inspection-store.js?v=10"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=27"></script>
+    <script type="module" src="inspection-capture.js?v=28"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

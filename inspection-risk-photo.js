@@ -10,13 +10,13 @@ export function riskPhotoReview(record, photo) {
     if (check?.subjectId === 'risk' && check.version === riskCheckVersion) return check;
 }
 
-export async function photoReviewImage(store, photo) {
+export async function photoReviewImage(store, photo, maxSide = 1280) {
     const original = await store.getPhoto(photo.id);
     if (!original) return photo.thumbnail;
     const image = new Image();
     image.src = original;
     await image.decode();
-    const scale = Math.min(1, 1280 / Math.max(image.naturalWidth, image.naturalHeight));
+    const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));

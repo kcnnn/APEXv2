@@ -1,9 +1,9 @@
-import { waterRooms, spokenWaterRooms, waterSubjects, waterEvidenceKeys, waterPhotoInstructions, waterNarrationSubject, waterFollowups } from './inspection-water-evidence.js?v=3';
+import { waterRooms, spokenWaterRooms, waterSubjects, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterFollowups } from './inspection-water-evidence.js?v=4';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
-import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js?v=3';
+import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js?v=4';
 
 const store = window.InspectionStore;
 const initial = store.get();
@@ -69,7 +69,7 @@ let editingFieldNoteId;
 let fieldNoteBatch;
 let clarifyingLocation = false;
 let activeLocationGroup;
-const photoCheckVersion = item => item.waterRoom ? 7 : item.elevationKey ? 6 : 5;
+const photoCheckVersion = item => item.waterRoom ? 8 : item.elevationKey ? 6 : 5;
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
     : session.loss === 'water' ? [risk, ...waterRooms, interior, lossDetail, ...subjectsByLoss.water]
@@ -251,7 +251,7 @@ function renderFieldEvidence() {
         record.observations[lastFieldNoteId]?.fieldCaptureShot);
     const evidenceItem = lastLocated ? subjectFor(lastLocated) : item;
     const notes = Object.values(record.observations).filter(note => note.details &&
-        (note.id === lastFieldNoteId || note.fieldCaptureShot === item.id || (!note.fieldCaptureShot &&
+        (note.id === lastFieldNoteId || note.fieldCaptureShot === evidenceItem.id || (!note.fieldCaptureShot &&
             ((item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label))));
     ui.savedFieldNotes.replaceChildren(...notes.map(note => {
         const paragraph = document.createElement('p');
@@ -399,6 +399,9 @@ async function openReviewPhoto(id) {
             ui.reviewPhotoLocation.firstChild);
     }
     ui.reviewPhotoLocation.value = photo.fieldCaptureShot;
+    ui.confirmWaterEvidence.hidden = !subjectFor(photo.fieldCaptureShot).waterRoom;
+    ui.waterEvidenceChoice.value = '';
+    ui.saveWaterEvidence.disabled = true;
     if (!ui.reviewPhotoDialog.open) ui.reviewPhotoDialog.showModal();
     try {
         const original = await store.getPhoto(id);
@@ -418,10 +421,36 @@ ui.reviewPhotoLocation.onchange = () => {
         ui.reviewPhotoTitle.textContent = photoLabel(target);
         ui.reviewPhotoImage.alt = photoLabel(target);
         ui.reviewPhotoStatus.textContent = 'Location saved.';
+        ui.confirmWaterEvidence.hidden = !target.waterRoom;
+        ui.waterEvidenceChoice.value = '';
+        ui.saveWaterEvidence.disabled = true;
         render();
         void checkSavedPhotos();
     } catch (error) {
         ui.reviewPhotoLocation.value = photo.fieldCaptureShot;
+        ui.reviewPhotoStatus.textContent = error.message;
+    }
+};
+ui.waterEvidenceChoice.append(...Object.entries(manualWaterChecks)
+    .map(([key, label]) => new Option(label, key)));
+ui.waterEvidenceChoice.onchange = () => {
+    ui.saveWaterEvidence.disabled = !ui.waterEvidenceChoice.value;
+};
+ui.confirmWaterEvidence.onsubmit = event => {
+    event.preventDefault();
+    const record = store.get();
+    const photo = record.photos[openedReviewPhoto];
+    const key = ui.waterEvidenceChoice.value;
+    if (record.id !== recordId || !photo || !subjectFor(photo.fieldCaptureShot).waterRoom || !manualWaterChecks[key]) return;
+    try {
+        const id = 'waterEvidenceConfirmed:' + photo.revision;
+        const prior = record.notes[id];
+        const keys = prior?.room === photo.fieldCaptureShot ? prior.keys : [];
+        store.note(id, { room: photo.fieldCaptureShot, keys: [...new Set([...keys, key])] });
+        ui.reviewPhotoStatus.textContent = waterEvidenceLabel(key) + ' confirmed.';
+        ui.saveWaterEvidence.disabled = true;
+        render();
+    } catch (error) {
         ui.reviewPhotoStatus.textContent = error.message;
     }
 };
@@ -435,7 +464,16 @@ ui.reviewLocationPrompt.onclick = () => {
 };
 
 function renderReviewNotes() {
-    const notes = Object.values(store.get().observations).filter(note => note.details?.trim() || note.audioPending);
+    const entries = Object.values(store.get().observations);
+    const grouped = new Set();
+    const notes = entries.filter(note => {
+        const room = subjectFor(note.fieldCaptureShot);
+        if (!note.details?.trim() && !note.audioPending) return false;
+        if (!room.waterRoom || note.audioPending) return true;
+        if (grouped.has(room.id)) return false;
+        grouped.add(room.id);
+        return true;
+    });
     ui.reviewNotes.hidden = !notes.length;
     ui.reviewNoteList.replaceChildren(...notes.map(note => {
         const row = document.createElement('article');
@@ -446,7 +484,9 @@ function renderReviewNotes() {
             row.append(heading);
         }
         const text = document.createElement('p');
-        text.textContent = note.details?.trim() || 'Voice recording saved on this device.';
+        const room = subjectFor(note.fieldCaptureShot);
+        text.textContent = room.waterRoom && !note.audioPending ? waterRoomTranscript(room)
+            : note.details?.trim() || 'Voice recording saved on this device.';
         row.append(text);
         if (note.audioPending) {
             const button = document.createElement('button');
@@ -474,6 +514,13 @@ function renderReviewNotes() {
 
 function stopCamera() {
     if (cameraVoiceActive) stopVoice();
+    if (session.loss === 'water' && ui.voiceFallback.parentElement === ui.captureDock) {
+        ui.typeVoiceNote.after(ui.voiceFallback);
+        ui.voiceText.readOnly = false;
+        ui.voiceFallback.hidden = true;
+        delete ui.voiceFallback.dataset.listening;
+        ui.typeVoiceNote.setAttribute('aria-expanded', 'false');
+    }
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
     activeFollowup = undefined;
@@ -510,7 +557,7 @@ async function selectShot(item, photoId, followup) {
     render();
     try {
         const cameraRequest = navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
-        if (item !== risk && !followup && !photoId) startCameraDictation(item);
+        if (item !== risk && (!followup || item.waterRoom) && !photoId) startCameraDictation(item);
         stream = await cameraRequest;
         ui.preview.srcObject = stream;
         renderCamera();
@@ -562,7 +609,8 @@ async function savePhoto(file, target, canvas, shot) {
         const id = 'field-photo:' + crypto.randomUUID();
         const batchNote = batch && Object.values(store.get().observations)
             .reverse().find(note => note.fieldCaptureBatch === batch && note.details);
-        const location = batchNote ? subjectFor(batchNote.fieldCaptureShot) : target;
+        const location = batchNote ? subjectFor(batchNote.fieldCaptureShot) :
+            target === automatic && session.loss === 'water' && session.waterRoom ? subjectFor(session.waterRoom) : target;
         const label = task?.kind.startsWith('water-') ? photoLabel(target) + ' · ' + task.label
             : task?.kind === 'measurement' ? target.label + ' · Downspout · Measurement'
             : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(location);
@@ -575,7 +623,8 @@ async function savePhoto(file, target, canvas, shot) {
         });
         if (!saved) throw new Error('Photo could not be saved. Try again.');
         ui.captureStatus.textContent = '';
-        if (target === risk || returnToReview || task) stopCamera();
+        if (target === risk || returnToReview || (task && !target.waterRoom)) stopCamera();
+        if (task && target.waterRoom) activeFollowup = undefined;
         if (shot) shot.saved = true;
         if (returnToReview) reviewShown = true;
         retakeId = undefined;
@@ -655,7 +704,7 @@ async function checkPhoto(item, photo, context) {
     const reportedDamage = damageTargets(context);
     let responseStatus;
     try {
-        const source = await photoReviewImage(store, photo);
+        const source = await photoReviewImage(store, photo, item.waterRoom ? 2200 : undefined);
         if (!window.isAPIKeyConfigured() || !navigator.onLine || store.get().id !== recordId) return;
         const { mediaType, base64Data } = window.parseDataUrl(source);
         const edges = item.elevationKey && !photo.fieldCaptureTask
@@ -668,7 +717,7 @@ async function checkPhoto(item, photo, context) {
                 system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. For elevation photos, the first image is the entire photo. Additional images are enlarged left and right edge crops of that exact photo. Follow both wall edges from the eaves to the ground to find painted or partly obscured drainpipes and elbows. Distinguish them from corner trim, conduit, and shadows. Return downspoutVisible true for a clearly identifiable segment, even at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.' + (item.waterRoom ? '\n' + waterPhotoInstructions : ''),
                 messages: [{ role: 'user', content: [
                     { type: 'text', text: 'Expected subject: ' + item.label },
-                    { type: 'text', text: JSON.stringify({ location: photoLabel(item), allowedSubjects, inspectorNotes: context, reportedDamage, capturePurpose: photo.fieldCaptureTask || '' }) },
+                    { type: 'text', text: JSON.stringify({ location: photoLabel(item), allowedSubjects, inspectorNotes: context, reportedDamage, capturePurpose: photo.fieldCaptureTask || '', ...(item.waterRoom ? { provisionalLabel: photo.label } : {}) }) },
                     { type: 'image', source: { media_type: mediaType, data: base64Data } }, ...edges
                 ] }]
             }
@@ -688,7 +737,13 @@ async function checkPhoto(item, photo, context) {
         if (latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
             currentPhoto.fieldCaptureShot !== photo.fieldCaptureShot ||
             photoContext(latest, photo, item) !== context) return;
-        const viewLabel = view === 'Overview' && !subject ? ['Overview']
+        const verifiedWater = new Set(item.waterRoom && !issue && Array.isArray(waterEvidence)
+            ? waterEvidence.filter(key => waterEvidenceKeys.includes(key)) : []);
+        if (item.waterRoom && !issue && waterEvidenceForSubject(subject)) {
+            verifiedWater.add(waterEvidenceForSubject(subject));
+        }
+        const subjectFromEvidence = [...verifiedWater].map(waterEvidenceLabel).find(Boolean);
+        const viewLabel = subjectFromEvidence ? [subjectFromEvidence] : view === 'Overview' && !subject ? ['Overview']
             : ['Close-up', 'Detail'].includes(view) && allowedSubjects?.includes(subject) ? [subject, view] : [];
         const measured = !issue && foundDownspout && Number.isFinite(downspoutSizeInches) && downspoutSizeInches > 0;
         if (measured && item.elevationKey) {
@@ -708,8 +763,7 @@ async function checkPhoto(item, photo, context) {
             issue, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion(item),
             downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
             downspoutSizeInches: measured ? downspoutSizeInches : priorSameArea ? prior.downspoutSizeInches ?? null : null,
-            ...(item.waterRoom ? { waterEvidence: Array.isArray(waterEvidence)
-                ? waterEvidence.filter(key => waterEvidenceKeys.includes(key)) : [] } : {}),
+            ...(item.waterRoom ? { waterEvidence: [...verifiedWater] } : {}),
             documentedDamage: !issue && Array.isArray(documentedDamage)
                 ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
         });
@@ -993,7 +1047,10 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
         session.waterRoom = item.id;
         persist();
     }
-    const narrationLabel = (narratedPhoto || item.waterRoom) && item !== automatic ? narratedPhotoLabel(item, transcript) : photoLabel(item);
+    const savedShot = batch && item.waterRoom && savedPhotos().find(photo => photo.fieldCaptureBatch === batch);
+    const narrationLabel = savedShot?.fieldCaptureTask?.startsWith('water-') && savedShot.fieldCaptureShot === item.id
+        ? savedShot.label : (narratedPhoto || item.waterRoom) && item !== automatic
+            ? narratedPhotoLabel(item, transcript) : photoLabel(item);
     const hitCount = /\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s+hits?\s+per\s+(?:test\s+)?square\b/i.exec(transcript)?.[1];
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
     const hitsPerSquare = hitCount ? (/^\d+$/.test(hitCount) ? Number(hitCount) : words.indexOf(hitCount.toLowerCase())) : undefined;
@@ -1027,19 +1084,29 @@ function narratedPhotoLabel(item, transcript) {
         .filter(Boolean).join(' · ');
 }
 
+function waterRoomTranscript(room) {
+    return Object.values(store.get().observations).filter(note => note.fieldCaptureShot === room?.id && note.details?.trim())
+        .map(note => note.details.trim()).join('\n');
+}
+
+function cameraNoteRoom(target) {
+    return target === automatic && session.waterRoom ? subjectFor(session.waterRoom) : target;
+}
+
 function startCameraDictation(target, useRecording = false) {
     if (recognition || recording) {
         if (voiceButton === ui.voice || recording) cameraVoiceActive = true;
         return;
     }
     editingFieldNoteId = undefined;
-    ui.voiceText.value = '';
-    if (offlineRecordingAvailable() && (useRecording || !navigator.onLine || !SpeechRecognition)) {
+    const continued = session.loss === 'water' ? waterRoomTranscript(cameraNoteRoom(target)) : '';
+    ui.voiceText.value = continued;
+    if (offlineRecordingAvailable() && (useRecording || !navigator.onLine || !SpeechRecognition || preferLocalRecording)) {
         cameraVoiceActive = true;
         void recordOfflineVoice(target, undefined, true);
     } else if (SpeechRecognition) {
         cameraVoiceActive = true;
-        cameraDictation = { target, shots: [], segments: [], transcript: '' };
+        cameraDictation = { target, shots: [], segments: [], transcript: '', continued };
         startVoice(ui.voice, ui.voiceStatus, undefined, showVoiceFallback, cameraDictation);
     }
 }
@@ -1051,7 +1118,11 @@ function finishCameraDictation() {
     const captured = shots.filter(shot => shot.saved);
     if (!segments.length || store.get().id !== recordId) return;
     try {
-        saveCameraNarration(captured, segments, activeItem() === risk ? target : activeItem());
+        const selected = session.loss === 'water' || activeItem() === risk ? target : activeItem();
+        saveCameraNarration(captured, segments, session.loss === 'water' ? cameraNoteRoom(selected) : selected);
+        if (session.loss === 'water' && stream) {
+            ui.voiceText.value = waterRoomTranscript(cameraNoteRoom(selected));
+        }
         render();
     } catch (error) {
         ui.voiceStatus.textContent = error.message;
@@ -1161,12 +1232,16 @@ function startVoice(button, status, save, onUnavailable, camera) {
         ui.voiceText.readOnly = true;
         ui.voiceFallback.dataset.listening = '';
     }
-    const withStartingText = text => [startingText, text].filter(Boolean).join(' ');
+    const withStartingText = text => [camera?.continued, [startingText, text].filter(Boolean).join(' ')]
+        .filter(Boolean).join('\n');
     const releaseEditor = () => {
         if (fieldDictation) {
             ui.voiceText.readOnly = false;
             delete ui.voiceFallback.dataset.listening;
-            if (camera) {
+            if (camera && session.loss === 'water' && stream && !reviewShown) {
+                ui.voiceText.readOnly = true;
+                ui.voiceFallback.dataset.listening = '';
+            } else if (camera) {
                 ui.typeVoiceNote.after(ui.voiceFallback);
                 ui.voiceFallback.hidden = true;
                 ui.typeVoiceNote.setAttribute('aria-expanded', 'false');
@@ -1247,7 +1322,7 @@ function startVoice(button, status, save, onUnavailable, camera) {
             camera.ended = true;
             setVoiceState(button, 'idle');
             if (camera.transcript) {
-                ui.voiceText.value = camera.transcript;
+                ui.voiceText.value = [camera.continued, camera.transcript].filter(Boolean).join('\n');
                 status.textContent = 'Voice note saved.';
             } else {
                 status.textContent = speechError || 'No speech recorded.';
@@ -1343,6 +1418,10 @@ function bindDictation(button, status, save, onUnavailable) {
             return;
         }
         if (button === ui.voice) {
+            if (!clarifyingLocation && (stream || (session.loss === 'water' && cameraNoteRoom(activeItem()).waterRoom))) {
+                startCameraDictation(activeItem());
+                return;
+            }
             if (!clarifyingLocation && activeItem() === automatic) {
                 const record = store.get();
                 const pending = savedPhotos().filter(photo => photo.fieldCaptureShot === automatic.id);
@@ -1386,6 +1465,14 @@ ui.typeOpeningNote.onclick = () => {
     ui.openingText.focus();
 };
 ui.typeVoiceNote.onclick = () => {
+    if (ui.voiceFallback.parentElement === ui.captureDock) {
+        if (recognition || recording) return;
+        ui.typeVoiceNote.after(ui.voiceFallback);
+        ui.voiceText.readOnly = false;
+        ui.voiceText.value = '';
+        ui.voiceFallback.hidden = true;
+        delete ui.voiceFallback.dataset.listening;
+    }
     const wasHidden = ui.voiceFallback.hidden;
     ui.voiceFallback.hidden = !wasHidden;
     ui.typeVoiceNote.setAttribute('aria-expanded', String(wasHidden));
@@ -1407,6 +1494,7 @@ bindDictation(ui.voice, ui.voiceStatus, () => {
 }, showVoiceFallback);
 ui.voiceFallback.onsubmit = event => {
     event.preventDefault();
+    if (ui.voiceText.readOnly) return;
     const note = ui.voiceText.value.trim();
     if (!note) return;
     try {
@@ -1447,7 +1535,7 @@ ui.shutter.onclick = () => {
     const liveShots = cameraDictation && !cameraDictation.ended ? cameraDictation.shots : undefined;
     const recordedShots = recording?.startedAt && !recording.stopped ? recording.cameraShots : undefined;
     const shots = liveShots || recordedShots;
-    const shot = shots && !activeFollowup && !retakeId && target !== risk
+    const shot = shots && (!activeFollowup || target.waterRoom) && !retakeId && target !== risk
         ? { batch: crypto.randomUUID(), at: performance.now() - (recordedShots ? recording.startedAt : 0), target }
         : undefined;
     if (shot) shots.push(shot);

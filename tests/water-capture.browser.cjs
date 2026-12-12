@@ -36,8 +36,8 @@ const { chromium } = require('playwright');
                     ? [evidence.capturePurpose.slice('water-'.length)]
                     : ['cabinet-present', 'baseboard-present', 'wall-present'];
             return route.fulfill({ json: { output_text: JSON.stringify({
-                issue: '', view: '', subject: '',
-                waterEvidence: tags, downspoutVisible: false, downspoutSizeInches: null, documentedDamage: []
+                issue: '', view: '', subject: evidence.capturePurpose === 'water-casing' ? 'Door casing measurement' : '',
+                waterEvidence: evidence.capturePurpose === 'water-casing' ? [] : tags, downspoutVisible: false, downspoutSizeInches: null, documentedDamage: []
             }) } });
         });
         await page.goto((process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html');
@@ -50,7 +50,23 @@ const { chromium } = require('playwright');
         await page.getByText('Listening…', { exact: true }).waitFor();
         await page.evaluate(() => window.narrate('This is the hall bathroom overview.'));
         await page.getByRole('button', { name: 'Take photo', exact: true }).click();
+        await page.getByRole('button', { name: 'Stop voice note' }).click();
+        const noteField = page.getByRole('textbox', { name: 'Field note' });
+        assert.match(await noteField.inputValue(), /hall bathroom overview/);
+        await page.getByRole('button', { name: 'Start voice note' }).click();
+        await page.evaluate(() => window.narrate('The drywall has a smooth finish.'));
+        assert.match(await noteField.inputValue(), /hall bathroom overview\.[\s]+The drywall has a smooth finish/);
+        await page.getByRole('button', { name: 'Take photo', exact: true }).click();
         await page.getByRole('button', { name: 'Close camera' }).click();
+        const observations = await page.evaluate(() => Object.values(InspectionStore.get().observations)
+            .filter(note => note.location === 'Hall bathroom').map(note => note.details));
+        assert.deepEqual(observations, ['This is the hall bathroom overview.', 'The drywall has a smooth finish.']);
+        const photoNotes = await page.evaluate(() => {
+            const record = InspectionStore.get();
+            return Object.values(record.photos).filter(photo => photo.fieldCaptureShot === 'water-hall-bathroom')
+                .map(photo => record.observations[photo.fieldCaptureNoteId]?.details);
+        });
+        assert.deepEqual(photoNotes, observations);
 
         const followups = page.locator('#fieldFollowups');
         for (const prompt of [/reported leak source/, /moisture meter/, /cabinet hinge/, /drawer box/, /baseboard profile/, /door casing profile/, /wall texture/]) {
@@ -86,6 +102,21 @@ const { chromium } = require('playwright');
         await page.locator('#reviewThumbnails').getByRole('button', { name: 'Hall bathroom · Overview' }).waitFor();
         await page.locator('#reviewFollowups').getByRole('button', { name: /Hall bathroom · .*wall texture/ }).waitFor();
         assert.equal(await page.locator('#reviewFollowups').getByRole('button', { name: /moisture meter/ }).count(), 0);
+
+        // A saved casing photo can be confirmed by the adjuster if the AI check is unavailable.
+        await page.evaluate(() => {
+            const photo = Object.values(InspectionStore.get().photos).find(photo => photo.fieldCaptureTask === 'water-casing');
+            const key = 'fieldPhotoReview:' + photo.revision;
+            InspectionStore.note(key, { ...InspectionStore.get().notes[key], waterEvidence: [] });
+        });
+        await page.getByRole('button', { name: 'Back to capture' }).click();
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await review.getByRole('button', { name: /door casing profile/ }).waitFor();
+        await page.locator('#reviewThumbnails').getByRole('button', { name: 'Hall bathroom · Door casing measurement' }).click();
+        await page.getByLabel('Confirm what is readable in this photo').selectOption('casing');
+        await page.getByRole('button', { name: 'Confirm evidence' }).click();
+        await page.getByRole('button', { name: 'Close', exact: true }).click();
+        assert.equal(await review.getByRole('button', { name: /door casing profile/ }).count(), 0);
         assert.deepEqual(errors, []);
     } finally {
         await browser.close();

@@ -23,19 +23,27 @@ const tasks = [
     ['texture', 'Wall texture', 'Take a close-up showing the wall texture or smooth finish.']
 ].map(([key, label, text]) => ({ key, label, text }));
 
+export const waterEvidenceLabel = key => tasks.find(task => task.key === key)?.label;
+export const manualWaterChecks = {
+    moisture: 'Readable moisture meter display',
+    baseboard: 'Baseboard with a readable tape measure',
+    casing: 'Door casing with a readable tape measure'
+};
+export const waterEvidenceForSubject = subject => tasks.find(task => task.label === subject)?.key;
+
 export const waterSubjects = [...tasks.map(task => task.label), 'Vanity', 'Cabinet', 'Floor', 'Wall', 'Ceiling', 'Sink'];
 export const waterEvidenceKeys = [...tasks.map(task => task.key), 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
 
 export const waterPhotoInstructions = `For interior water-loss photos, set waterEvidence to an array of qualifying visible evidence tags. Use only the image to verify each tag. A note, filename, or requested photo is never proof. Rules:
 overview: a wide room view giving context.
 supply-line: the plumbing supply line or connection is clearly visible. Do not infer that it leaked.
-moisture: a moisture meter display with a legible reading at the material being tested.
+moisture: a moisture meter display with a legible reading. A tight crop of the meter is acceptable. Do not require that the probe contact is visible in the same frame.
 hinge: a close-up of the cabinet hinge and its mounting.
 drawer: a close-up showing drawer construction or hardware such as the box, joints, or slide.
-baseboard: a tape with readable markings positioned across the baseboard profile.
-casing: a tape with readable markings positioned across the door casing profile.
+baseboard: readable tape markings aligned with identifiable baseboard trim. A close-up can show just the trim and scale.
+casing: readable tape markings aligned with identifiable trim around a door opening. A close-up can show just the trim and scale.
 texture: a sharp close-up showing wall texture or a visibly smooth wall finish.
-cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. Return an empty array if no tag applies.`;
+cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. If using the subject field for a named evidence shot (such as Baseboard measurement, Door casing measurement, or Moisture meter reading), apply the same visual criteria as the corresponding evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Return an empty array if no tag applies.`;
 
 const sourceMentioned = /\b(?:supply (?:line|hose)|shut[ -]?off valve|under[ -]?(?:the )?sink leak|leak(?:ing)? (?:under|beneath) (?:the )?sink)\b/i;
 
@@ -47,7 +55,7 @@ export function waterNarrationSubject(text) {
         [/\b(?:drawer|drawers|drawer slide)\b/i, 'Drawer construction'],
         [/\bbaseboards?\b.*\b(?:tape|measure|measurement)\b|\b(?:tape|measure|measurement)\b.*\bbaseboards?\b/i, 'Baseboard measurement'],
         [/\b(?:door )?casing\b.*\b(?:tape|measure|measurement)\b|\b(?:tape|measure|measurement)\b.*\bcasing\b/i, 'Door casing measurement'],
-        [/\b(?:wall texture|texture of (?:the )?wall|smooth wall)\b/i, 'Wall texture'],
+        [/\b(?:wall texture|texture (?:of|on) (?:the )?(?:wall|drywall|sheetrock)|smooth wall)\b/i, 'Wall texture'],
         [sourceMentioned, 'Supply line'],
         [/\bvanity\b/i, 'Vanity'], [/\bcabinet(?:s|ry)?\b/i, 'Cabinet'],
         [/\bfloor(?:ing)?\b/i, 'Floor'], [/\bwall\b/i, 'Wall'],
@@ -60,6 +68,10 @@ export function waterFollowups(room, photos, checks, context, reportedCause, awa
     if (!photos.length && !context && !reportedCause) return [];
     const verified = new Set(checks.filter(check => !check.issue && !check.failed)
         .flatMap(check => check.waterEvidence || []));
+    for (const photo of photos) {
+        const confirmation = record.notes['waterEvidenceConfirmed:' + photo.revision];
+        if (confirmation?.room === room.id) confirmation.keys.forEach(key => verified.add(key));
+    }
     // An overview is a framing label the adjuster can supply. Use the photo's own
     // evidence so an overview in another room or an unattached note cannot count.
     const savedOverview = photos.some(photo => {
