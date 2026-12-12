@@ -1,3 +1,4 @@
+import { waterRooms, spokenWaterRooms, waterSubjects, waterEvidenceKeys, waterPhotoInstructions, waterNarrationSubject, waterFollowups } from './inspection-water-evidence.js';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -68,9 +69,10 @@ let editingFieldNoteId;
 let fieldNoteBatch;
 let clarifyingLocation = false;
 let activeLocationGroup;
-const photoCheckVersion = item => item.elevationKey ? 6 : 5;
+const photoCheckVersion = item => item.waterRoom ? 7 : item.elevationKey ? 6 : 5;
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
+    : session.loss === 'water' ? [risk, ...waterRooms, interior, lossDetail, ...subjectsByLoss.water]
     : [...new Set([risk, lossDetail, ...(subjectsByLoss[session.loss] || []), ...hailSubjects])];
 function subjectFor(id) {
     if (id === automatic.id) return automatic;
@@ -126,7 +128,7 @@ function render() {
     if (ui.subjects.dataset.loss !== session.loss) {
         ui.subjects.dataset.loss = session.loss;
         activeLocationGroup = undefined;
-        const groups = session.loss === 'hail' ? hailGroups : [['Photo labels', items()]];
+        const groups = session.loss === 'hail' ? hailGroups : [[session.loss === 'water' ? 'Rooms and photo labels' : 'Photo labels', items()]];
         ui.subjects.replaceChildren(...groups.map(([heading, group]) => {
             const section = document.createElement('details');
             section.setAttribute('name', 'capture-locations');
@@ -217,6 +219,12 @@ function fieldFollowups(item, record, photos) {
         return !window.isAPIKeyConfigured() || check?.version !== photoCheckVersion(item) ||
             check.subjectId !== item.id;
     });
+    if (item.waterRoom) {
+        const opening = record.observations['field-capture-opening']?.details || '';
+        const openingRooms = spokenWaterRooms(opening);
+        const cause = openingRooms.length === 1 && openingRooms[0] === item ? opening : '';
+        return waterFollowups(item, usable, checks, context, cause, awaitingReview);
+    }
     const tasks = damageTargets(context).filter(target =>
         !checks.some(check => check.documentedDamage?.includes(target)) && !awaitingReview('damage', target)
     ).map(target => ({ item, kind: 'damage', target, text: `Take a close-up of the ${target}.` }));
@@ -239,7 +247,8 @@ function fieldFollowups(item, record, photos) {
 function renderFieldEvidence() {
     const record = store.get();
     const item = activeItem();
-    const lastLocated = item === automatic && record.observations[lastFieldNoteId]?.fieldCaptureShot;
+    const lastLocated = item === automatic && (session.loss === 'water' && session.waterRoom ||
+        record.observations[lastFieldNoteId]?.fieldCaptureShot);
     const evidenceItem = lastLocated ? subjectFor(lastLocated) : item;
     const notes = Object.values(record.observations).filter(note => note.details &&
         (note.id === lastFieldNoteId || note.fieldCaptureShot === item.id || (!note.fieldCaptureShot &&
@@ -554,7 +563,8 @@ async function savePhoto(file, target, canvas, shot) {
         const batchNote = batch && Object.values(store.get().observations)
             .reverse().find(note => note.fieldCaptureBatch === batch && note.details);
         const location = batchNote ? subjectFor(batchNote.fieldCaptureShot) : target;
-        const label = task?.kind === 'measurement' ? target.label + ' · Downspout · Measurement'
+        const label = task?.kind.startsWith('water-') ? photoLabel(target) + ' · ' + task.label
+            : task?.kind === 'measurement' ? target.label + ' · Downspout · Measurement'
             : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(location);
         const saved = await store.recordPhoto(location.section, label, prepared.dataUrl, {
             id, fieldCaptureShot: location.id, elevationKey: location.elevationKey,
@@ -592,6 +602,7 @@ const photoSubjects = {
 };
 
 function refinementsFor(item) {
+    if (item.waterRoom) return waterSubjects;
     if (session.loss !== 'hail' || item === risk) return null;
     if (item.section === 'Elevations') return photoSubjects.elevations;
     if (item.section === 'Roof overview') return photoSubjects.roof;
@@ -617,7 +628,7 @@ function readPhotoCheck(result) {
     return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
 }
 
-function photoCheckFormat(allowedSubjects) {
+function photoCheckFormat(allowedSubjects, waterRoom) {
     return {
         format: {
             type: 'json_schema', name: 'inspection_photo_check', strict: true,
@@ -629,9 +640,10 @@ function photoCheckFormat(allowedSubjects) {
                     subject: { type: 'string', enum: ['', ...(allowedSubjects || [])] },
                     downspoutVisible: { type: 'boolean' },
                     downspoutSizeInches: { type: ['number', 'null'] },
-                    documentedDamage: { type: 'array', items: { type: 'string' } }
+                    documentedDamage: { type: 'array', items: { type: 'string' } },
+                    ...(waterRoom ? { waterEvidence: { type: 'array', items: { type: 'string', enum: waterEvidenceKeys } } } : {})
                 },
-                required: ['issue', 'view', 'subject', 'downspoutVisible', 'downspoutSizeInches', 'documentedDamage']
+                required: ['issue', 'view', 'subject', 'downspoutVisible', 'downspoutSizeInches', 'documentedDamage', ...(waterRoom ? ['waterEvidence'] : [])]
             }
         }
     };
@@ -652,8 +664,8 @@ async function checkPhoto(item, photo, context) {
         const response = await window.sendOpenAIRequest({
             apiKey: window.getAPIKey(), signal: AbortSignal.timeout(30000),
             payload: {
-                model: 'gpt-4.1', max_tokens: 600, text: photoCheckFormat(allowedSubjects),
-                system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. For elevation photos, the first image is the entire photo. Additional images are enlarged left and right edge crops of that exact photo. Follow both wall edges from the eaves to the ground to find painted or partly obscured drainpipes and elbows. Distinguish them from corner trim, conduit, and shadows. Return downspoutVisible true for a clearly identifiable segment, even at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.',
+                model: 'gpt-4.1', max_tokens: 600, text: photoCheckFormat(allowedSubjects, item.waterRoom),
+                system: 'Review one property inspection photo. The location was supplied by the adjuster; never infer a different elevation or slope from an image. Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. For elevation photos, the first image is the entire photo. Additional images are enlarged left and right edge crops of that exact photo. Follow both wall edges from the eaves to the ground to find painted or partly obscured drainpipes and elbows. Distinguish them from corner trim, conduit, and shadows. Return downspoutVisible true for a clearly identifiable segment, even at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.' + (item.waterRoom ? '\n' + waterPhotoInstructions : ''),
                 messages: [{ role: 'user', content: [
                     { type: 'text', text: 'Expected subject: ' + item.label },
                     { type: 'text', text: JSON.stringify({ location: photoLabel(item), allowedSubjects, inspectorNotes: context, reportedDamage, capturePurpose: photo.fieldCaptureTask || '' }) },
@@ -665,7 +677,7 @@ async function checkPhoto(item, photo, context) {
             responseStatus = response.status;
             throw new Error('Photo review unavailable');
         }
-        const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage } = readPhotoCheck(await response.json());
+        const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage, waterEvidence } = readPhotoCheck(await response.json());
         if (!photoIssueValues.includes(issue)) throw new Error('Unexpected review result');
         const foundDownspout = downspoutVisible === true || (allowedSubjects?.includes('Downspout') && subject === 'Downspout');
         const existingDownspout = item.elevationKey && elevationDownspoutEvidence(item, store.get(), savedPhotos());
@@ -696,6 +708,8 @@ async function checkPhoto(item, photo, context) {
             issue, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion(item),
             downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
             downspoutSizeInches: measured ? downspoutSizeInches : priorSameArea ? prior.downspoutSizeInches ?? null : null,
+            ...(item.waterRoom ? { waterEvidence: Array.isArray(waterEvidence)
+                ? waterEvidence.filter(key => waterEvidenceKeys.includes(key)) : [] } : {}),
             documentedDamage: !issue && Array.isArray(documentedDamage)
                 ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
         });
@@ -951,6 +965,10 @@ function finishPhotoBatch(batch) {
 }
 
 function spokenLocations(transcript) {
+    if (session.loss === 'water') {
+        const rooms = spokenWaterRooms(transcript);
+        if (rooms.length) return rooms;
+    }
     const locations = new Set();
     for (const match of transcript.matchAll(/\b(front|right|rear|back|left|north|east|south|west)[ -]+(elevation|side|slope)\b/gi)) {
         if (/\b(?:not|rather than)\s+(?:the\s+)?$/i.test(transcript.slice(0, match.index))) continue;
@@ -971,7 +989,11 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
     const locations = spokenLocations(transcript);
     const item = locations.length === 1 ? locations[0] : target;
-    const narrationLabel = narratedPhoto && item !== automatic ? narratedPhotoLabel(item, transcript) : photoLabel(item);
+    if (item.waterRoom && session.waterRoom !== item.id) {
+        session.waterRoom = item.id;
+        persist();
+    }
+    const narrationLabel = (narratedPhoto || item.waterRoom) && item !== automatic ? narratedPhotoLabel(item, transcript) : photoLabel(item);
     const hitCount = /\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s+hits?\s+per\s+(?:test\s+)?square\b/i.exec(transcript)?.[1];
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
     const hitsPerSquare = hitCount ? (/^\d+$/.test(hitCount) ? Number(hitCount) : words.indexOf(hitCount.toLowerCase())) : undefined;
@@ -996,6 +1018,7 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
 }
 
 function narratedPhotoLabel(item, transcript) {
+    if (item.waterRoom) return [item.label, waterNarrationSubject(transcript)].filter(Boolean).join(' · ');
     const component = refinementsFor(item)?.slice().sort((a, b) => b.length - a.length)
         .find(subject => new RegExp('\\b' + subject + 's?\\b', 'i').test(transcript));
     const overview = /\boverview\b/i.test(transcript);
@@ -1048,7 +1071,7 @@ function saveCameraNarration(shots, segments, target, recordingNote, fullText) {
         parts.push(segment.text);
         narrationByShot.set(closest, parts);
     }
-    let location;
+    let location = session.loss === 'water' && session.waterRoom ? subjectFor(session.waterRoom) : undefined;
     for (const shot of shots) {
         const parts = narrationByShot.get(shot);
         if (!parts) continue;
@@ -1064,7 +1087,7 @@ function saveCameraNarration(shots, segments, target, recordingNote, fullText) {
 
 function openingLoss(transcript) {
     const matches = new Set();
-    const patterns = /\b(hail(?:storm)?|wind(?:storm)?|water|flood(?:ing)?|leak(?:ing)?|burst pipe|fire|smoke|theft|vandalism|other loss)\b/gi;
+    const patterns = /\b(hail(?:storm)?|wind(?:storm)?|water|flood(?:ing)?|leak(?:s|ing|ed)?|burst pipe|fire|smoke|theft|vandalism|other loss)\b/gi;
     for (const match of transcript.matchAll(patterns)) {
         const clause = transcript.slice(0, match.index).split(/[,.!?;]|\b(?:but|however|and)\b/i).at(-1);
         if (/\b(?:no|not|without|ruled out|denies)\b/i.test(clause)) continue;
@@ -1095,6 +1118,10 @@ function saveOpeningNote(transcript, dictated = true) {
         details, dictated, reportedLossType: lossNames[loss]
     }, { clearDraft: false });
     session.loss = loss;
+    if (loss === 'water') {
+        const rooms = spokenWaterRooms(details);
+        if (rooms.length === 1) session.waterRoom = rooms[0].id;
+    }
     session.locationWorkflow = 'automatic';
     delete session.openingDraft;
     session.active = risk.id;
