@@ -26,8 +26,13 @@ const { chromium } = require('playwright');
             const { instructions, input, text: format } = route.request().postDataJSON();
             if (instructions.startsWith('Look only for an identifiable downspout')) {
                 focusedChecks++;
-                assert.equal(input[0].content.length, 3);
-                const text = JSON.stringify({ downspoutVisible: true, evidence: 'An elbow connects to a vertical drainpipe.' });
+                const lastLocation = requests.at(-1).location;
+                if (lastLocation === 'Right elevation') assert.equal(input[0].content.length, 3);
+                const visual = lastLocation === 'Right elevation';
+                const text = JSON.stringify({
+                    downspoutVisible: visual,
+                    evidence: visual ? 'An elbow connects to a vertical drainpipe.' : ''
+                });
                 return route.fulfill({ json: { output_text: text } });
             }
             assert.equal(format.format.type, 'json_schema');
@@ -39,10 +44,10 @@ const { chromium } = require('playwright');
             const evidence = JSON.parse(input[0].content[1].text);
             requests.push(evidence);
             elevationImageCounts.push(input[0].content.filter(block => block.type === 'input_image').length);
-            const rightOverview = evidence.location === 'Right elevation';
+            const doorDetail = ['Right elevation', 'Left elevation'].includes(evidence.location);
             const text = JSON.stringify({
-                issue: '', view: rightOverview ? 'Overview' : 'Close-up', subject: rightOverview ? '' : 'Downspout',
-                downspoutVisible: !rightOverview,
+                issue: '', view: doorDetail ? 'Detail' : 'Close-up', subject: doorDetail ? 'Door' : 'Downspout',
+                downspoutVisible: !doorDetail,
                 downspoutSizeInches: evidence.capturePurpose === 'measurement' ? 2.5 : null,
                 documentedDamage: evidence.capturePurpose === 'damage' ? evidence.reportedDamage : []
             });
@@ -90,11 +95,21 @@ const { chromium } = require('playwright');
         await page.waitForFunction(() => Object.values(InspectionStore.get().photos)
             .some(photo => photo.guidedLabel === 'Front elevation · 2.5-inch downspout · Measurement'));
         await measurement.waitFor({ state: 'hidden' });
+        await page.getByText('Downspout measurement recorded', { exact: true }).waitFor();
         assert.ok(requests.some(request => request.location === 'Right elevation' && !request.inspectorNotes));
         assert.ok(requests.some(request => request.capturePurpose === 'damage' && request.inspectorNotes.includes(transcript)));
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await page.getByRole('button', { name: /Right elevation · Take a close-up of the downspout/ }).waitFor();
         assert.equal(await page.getByRole('button', { name: /Front elevation · Take a close-up of the downspout/ }).count(), 0);
+        await page.getByRole('button', { name: 'Back to capture' }).click();
+        await page.getByRole('button', { name: 'Left elevation', exact: true }).click();
+        await shutter.click();
+        await page.locator('#progressText').getByText('4 photos captured').waitFor();
+        const manual = page.getByRole('button', { name: 'Downspout present · Take measurement photo', exact: true });
+        await manual.click();
+        await page.locator('#cameraTarget').getByText('Take a close-up of the downspout with a readable tape measure.').waitFor();
+        await page.locator('#cameraPanel').waitFor({ state: 'visible' });
+        await page.locator('#savedFieldNotes').getByText('Downspout present.', { exact: true }).waitFor();
         console.log('Saved dictation, visually detected downspouts, damage prompts, and verified measurement passed.');
     } finally {
         await browser.close();

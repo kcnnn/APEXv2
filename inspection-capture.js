@@ -61,7 +61,7 @@ let retakeId;
 let activeFollowup;
 let lastFieldNoteId;
 let activeLocationGroup;
-const photoCheckVersion = 5;
+const photoCheckVersion = item => item.elevationKey ? 6 : 5;
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
     : [risk, lossDetail, ...(subjectsByLoss[session.loss] || [])];
@@ -193,27 +193,35 @@ function notesMentionDownspout(note) {
     );
 }
 
+const measurementPrompt = 'Take a close-up of the downspout with a readable tape measure.';
+
+function elevationDownspoutEvidence(item, record, photos) {
+    const replaced = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
+    const usable = photos.filter(photo => photo.fieldCaptureShot === item.id && !replaced.has(photo.id));
+    const checks = usable.map(photo => record.notes['fieldPhotoReview:' + photo.revision])
+        .filter(check => check?.subjectId === item.id);
+    return {
+        usable, checks,
+        visible: checks.some(check => check.downspoutVisible === true),
+        measured: checks.some(check => Number.isFinite(check.downspoutSizeInches) && check.downspoutSizeInches > 0)
+    };
+}
+
 function fieldFollowups(item, record, photos) {
     const context = photoContext(record, {}, item);
-    const candidates = photos.filter(photo => photo.fieldCaptureShot === item.id);
-    const replaced = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
-    const usable = candidates.filter(photo => !replaced.has(photo.id));
-    const checks = usable.map(photo => record.notes['fieldPhotoReview:' + photo.revision])
-        .filter(check => check?.version === photoCheckVersion && check.subjectId === item.id && !check.failed);
+    const { usable, checks, visible, measured } = elevationDownspoutEvidence(item, record, photos);
     const awaitingReview = (kind, target) => usable.some(photo => {
         if (photo.fieldCaptureTask !== kind || (target && photo.fieldCaptureDamage !== target) || photo.qualityWarning) return false;
         const check = record.notes['fieldPhotoReview:' + photo.revision];
-        return !record.notes.fieldCapture?.ai || check?.version !== photoCheckVersion ||
+        return !record.notes.fieldCapture?.ai || check?.version !== photoCheckVersion(item) ||
             check.subjectId !== item.id;
     });
     const tasks = damageTargets(context).filter(target =>
         !checks.some(check => check.documentedDamage?.includes(target)) && !awaitingReview('damage', target)
     ).map(target => ({ item, kind: 'damage', target, text: `Take a close-up of the ${target}.` }));
-    const downspoutVisible = checks.some(check => check.downspoutVisible);
-    const measured = checks.some(check => Number.isFinite(check.downspoutSizeInches));
-    if (item.elevationKey && (downspoutVisible || notesMentionDownspout(context))) {
+    if (item.elevationKey && (visible || notesMentionDownspout(context))) {
         if (!measured && !awaitingReview('measurement')) {
-            tasks.push({ item, kind: 'measurement', text: 'Take a close-up of the downspout with a readable tape measure.' });
+            tasks.push({ item, kind: 'measurement', text: measurementPrompt });
         }
         const needsMaterial = !downspoutMaterialRecorded(context);
         const needsPaint = !downspoutPaintRecorded(context);
@@ -262,6 +270,10 @@ function renderFieldEvidence() {
     const tasks = item === risk ? [] : fieldFollowups(item, record, photos).filter(task =>
         !(stream && activeFollowup?.text === task.text));
     renderTasks(ui.fieldFollowups, tasks);
+    const downspout = item.elevationKey ? elevationDownspoutEvidence(item, record, photos) : null;
+    ui.measureDownspout.hidden = !downspout?.usable.length || downspout.visible || downspout.measured ||
+        notesMentionDownspout(photoContext(record, {}, item));
+    ui.measuredDownspout.hidden = !downspout?.measured;
     if (reviewShown) {
         renderTasks(ui.reviewFollowups, items().filter(item => item !== risk)
             .flatMap(subject => fieldFollowups(subject, record, photos)));
@@ -274,7 +286,7 @@ function renderPhotoCheckStatus(record, photos, item) {
     if (item === risk || !current.length) return;
     const configured = window.isAPIKeyConfigured();
     const failure = current.map(photo => record.notes['fieldPhotoReview:' + photo.revision])
-        .find(check => check?.version === photoCheckVersion && check.subjectId === item.id && check.failed);
+        .find(check => check?.version === photoCheckVersion(item) && check.subjectId === item.id && check.failed);
     if (session.ai && configured && !failure) return;
     ui.photoCheckStatus.hidden = false;
     ui.photoCheckRetry.hidden = !(configured && session.ai && failure && failure.status !== 401 && failure.status !== 403);
@@ -580,8 +592,9 @@ async function checkPhoto(item, photo, context) {
         const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage } = readPhotoCheck(await response.json());
         if (!photoIssueValues.includes(issue)) throw new Error('Unexpected review result');
         const foundDownspout = downspoutVisible === true || (allowedSubjects?.includes('Downspout') && subject === 'Downspout');
-        const visible = foundDownspout || (item.elevationKey && !photo.fieldCaptureTask && !issue &&
-            (view === 'Overview' || !subject) && await scanElevationDownspout(mediaType, base64Data, edges));
+        const existingDownspout = item.elevationKey && elevationDownspoutEvidence(item, store.get(), savedPhotos());
+        const visible = foundDownspout || (item.elevationKey && photo.fieldCaptureTask !== 'measurement' &&
+            !existingDownspout.visible && await scanElevationDownspout(mediaType, base64Data, edges));
         const latest = store.get();
         const currentPhoto = latest.photos[photo.id];
         if (!session.ai || latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
@@ -600,10 +613,13 @@ async function checkPhoto(item, photo, context) {
                 id: photo.id, revision: photo.revision, label: [photoLabel(item), ...viewLabel].join(' · ')
             }]);
         }
+        const prior = latest.notes[key];
+        // A later general check can miss a previously identified downspout in the same image.
+        const priorSameArea = prior?.subjectId === photo.fieldCaptureShot;
         store.note(key, {
-            issue, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion,
-            downspoutVisible: !!visible,
-            downspoutSizeInches: measured ? downspoutSizeInches : null,
+            issue, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion(item),
+            downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
+            downspoutSizeInches: measured ? downspoutSizeInches : priorSameArea ? prior.downspoutSizeInches ?? null : null,
             documentedDamage: !issue && Array.isArray(documentedDamage)
                 ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
         });
@@ -611,7 +627,14 @@ async function checkPhoto(item, photo, context) {
         if (reviewShown) renderOrganizer(savedPhotos());
     } catch {
         if (navigator.onLine && store.get().id === recordId) {
-            try { store.note(key, { failed: true, status: responseStatus, context, subjectId: photo.fieldCaptureShot, version: photoCheckVersion }); } catch { /* Review can be retried. */ }
+            const prior = store.get().notes[key];
+            try {
+                store.note(key, {
+                    ...(prior?.subjectId === photo.fieldCaptureShot ? prior : {}),
+                    failed: true, status: responseStatus, context,
+                    subjectId: photo.fieldCaptureShot, version: photoCheckVersion(item)
+                });
+            } catch { /* Review can be retried. */ }
         }
     }
 }
@@ -661,7 +684,7 @@ async function checkSavedPhotos(retry = false) {
                 if (item === risk ? currentRiskPhoto(record)?.[0] !== photo.id : retaken.has(photo.id)) continue;
                 const context = photoContext(record, photo, item);
                 const prior = item === risk ? riskPhotoReview(record, photo) : record.notes['fieldPhotoReview:' + photo.revision];
-                const currentCheck = item === risk ? prior : prior?.version === photoCheckVersion &&
+                const currentCheck = item === risk ? prior : prior?.version === photoCheckVersion(item) &&
                     prior.subjectId === photo.fieldCaptureShot && prior.context === context ? prior : undefined;
                 if (currentCheck && (!currentCheck.failed || !retryFailed)) continue;
                 aiJobs.add(photo.revision);
@@ -1114,6 +1137,15 @@ for (const input of [ui.nativePhoto, ui.filePhoto]) {
         void savePhoto(file, fileTarget);
     };
 }
+ui.measureDownspout.onclick = () => {
+    const item = activeItem();
+    try {
+        saveVoiceNote('Downspout present.', item, false);
+        void selectShot(item, undefined, { item, kind: 'measurement', text: measurementPrompt });
+    } catch (error) {
+        ui.captureStatus.textContent = error.message;
+    }
+};
 ui.photoCheckRetry.onclick = () => {
     ui.photoCheckMessage.textContent = 'Retrying photo checks…';
     void checkSavedPhotos(true);

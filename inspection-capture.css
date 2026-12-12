@@ -151,3 +151,6 @@ p:empty { display: none; }
 #capture[data-risk] .capture-dock:not([data-camera-fallback]) .capture-controls { display: none; }
 #capture[data-risk] .shutter-actions:not([hidden]) { grid-template-columns: 1fr; }
 main:has(#capture[data-risk]:not([hidden])) #settings { display: none; }
+
+#measureDownspout { margin: .45rem 0; }
+#measuredDownspout { margin: .45rem 0; color: #4d5155; font-size: .9rem; }

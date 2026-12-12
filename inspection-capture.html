@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=10">
+    <link rel="stylesheet" href="inspection-capture.css?v=11">
 </head>
 <body>
     <main>
@@ -63,6 +63,8 @@
                 <h2 id="fieldFollowupsTitle">Photos to take</h2>
                 <ul></ul>
             </section>
+            <button id="measureDownspout" type="button" hidden>Downspout present · Take measurement photo</button>
+            <p id="measuredDownspout" hidden>Downspout measurement recorded</p>
             <div id="photoCheckStatus" hidden>
                 <span id="photoCheckMessage" role="status"></span>
                 <a id="photoCheckSettings"></a>
@@ -117,6 +119,6 @@
     </main>
     <script src="inspection-store.js?v=5"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=16"></script>
+    <script type="module" src="inspection-capture.js?v=17"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

@@ -25,6 +25,9 @@ const { chromium } = require('playwright');
         });
         let aiChecks = 0;
         await page.route('https://api.openai.com/v1/responses', route => {
+            if (route.request().postDataJSON().instructions.startsWith('Look only for an identifiable downspout')) {
+                return route.fulfill({ json: { output_text: '{"downspoutVisible":false,"evidence":""}' } });
+            }
             aiChecks++;
             const subject = route.request().postDataJSON().input[0].content[0].text;
             const text = JSON.stringify({ issue: subject === 'Expected subject: Risk' ? '' : 'Photo may show a different subject' });
