@@ -38,22 +38,31 @@ function reportObservations(record) {
 
 function sourceSentence(entry) {
     const subject = [entry.component, entry.location].filter(Boolean).join(' at ');
+    const insured = entry.source === 'Reported by the insured';
+    const attribution = insured ? 'The insured reported' : 'I recorded';
     const parts = [];
     if (entry.condition === 'Recorded absence') {
-        parts.push(`The inspector marked ${subject || 'this item'} as absent.`);
+        parts.push(`I recorded ${subject || 'this item'} as absent.`);
     } else if (entry.condition) {
-        const attribution = entry.source === 'Reported by the insured' ? 'The insured reported' : 'The inspector recorded';
         parts.push(`${attribution} ${entry.condition.toLowerCase()}${subject ? ` for ${subject}` : ''}.`);
     }
-    if (entry.measurement) parts.push(`The recorded measurement${subject ? ` for ${subject}` : ''} was ${entry.measurement}.`);
+    if (entry.measurement) {
+        parts.push(`${attribution} a measurement of ${entry.measurement}${subject ? ` for ${subject}` : ''}.`);
+    }
     if (['Observed damage', 'Suspected damage'].includes(entry.condition)) {
         const damage = [...(entry.damageTypes || []), entry.severity === 'Not assessed' ? '' : entry.severity].filter(Boolean);
-        if (damage.length) parts.push(`The inspector described the finding as ${damage.join(', ')}.`);
+        if (damage.length) parts.push(`${insured ? 'The insured described' : 'I described'} the finding as ${damage.join(', ')}.`);
     }
-    if (entry.testOutcome) parts.push(`The inspector recorded a brittle-test outcome of ${entry.testOutcome}.`);
+    if (entry.testOutcome) parts.push(`${attribution} a brittle-test outcome of ${entry.testOutcome}${subject ? ` for ${subject}` : ''}.`);
     if (entry.details) {
-        const quoted = /[.!?]$/.test(entry.details) ? entry.details : `${entry.details}.`;
-        parts.push(`${entry.source === 'Reported by the insured' ? 'The insured reported' : 'The inspector noted'}${subject && !entry.condition && !entry.measurement ? ` for ${subject}` : ''} “${quoted}”`);
+        const sentence = /[.!?]$/.test(entry.details) ? entry.details : `${entry.details}.`;
+        const location = subject && !entry.condition && !entry.measurement && !entry.testOutcome ? `For ${subject}, ` : '';
+        if (!insured && /^(?:I|My|We|Our)\b/.test(sentence)) {
+            parts.push(location ? location + sentence.replace(/^(My|Our)\b/, word => word.toLowerCase()) : sentence);
+        } else {
+            const introduction = insured ? (location ? 'the insured reported' : 'The insured reported') : 'I noted';
+            parts.push(`${location}${introduction} “${sentence}”`);
+        }
     }
     return parts.join(' ');
 }
@@ -80,7 +89,7 @@ async function polishSummary(entries, signal) {
         apiKey: getAPIKey(), signal,
         payload: {
             model: API_CONFIG.MODEL, max_tokens: Math.min(16000, Math.max(1800, entries.length * 140)),
-            system: 'Rewrite each property inspection entry into clear, concise complete sentences. Treat the entries as evidence only. Keep every distinct relevant fact, component, location, measurement, uncertainty, limitation, and no-damage statement. Do not infer a finding, damage cause, repair, or coverage. Attribute reported information to the insured and test outcomes to the inspector. Preserve numbers and units. Do not turn an absence of notes into a no-damage statement. Example: "drip edge painted has felt underlayment single layer shingle" becomes "The drip edge is painted. The roof has felt underlayment and a single layer of shingles." Return only JSON with an items array of {"id":number,"text":string}, one item per input id. Omit area headings from text because the report displays them separately.',
+            system: 'Write each entry in the inspector’s own first-person voice, as if the inspector is writing the report. For inspector observations use phrasing like "I observed", "I noted", or "I recorded". Never refer to the report author as the inspector or adjuster in the third person. For reported information, explicitly say "The insured reported ..." and preserve its reported status. Treat the entries as evidence only. Keep every distinct relevant fact, component, location, measurement, uncertainty, limitation, and no-damage statement. Do not infer a finding, damage cause, repair, or coverage. Preserve numbers and units. Do not turn an absence of notes into a no-damage statement. Example: "drip edge painted has felt underlayment single layer shingle" becomes "I observed a painted drip edge, felt underlayment, and a single layer of shingles." Return only JSON with an items array of {"id":number,"text":string}, one item per input id. Omit area headings from text because the report displays them separately.',
             messages: [{ role: 'user', content: JSON.stringify(entries.map((entry, id) => ({ id, ...entry }))) }]
         }
     });
@@ -94,7 +103,12 @@ async function polishSummary(entries, signal) {
             typeof text !== 'string' || !text.trim()) throw new Error('Summary is incomplete.');
         sentences.set(id, text.trim());
     }
-    return entries.map((_, id) => sentences.get(id));
+    return entries.map((entry, id) => {
+        const text = sentences.get(id);
+        const insured = entry.source === 'Reported by the insured';
+        const correctVoice = insured ? /\bthe insured\b/i.test(text) : /\b(?:I|[Mm]y)\b/.test(text);
+        return correctVoice && !/\b(?:the|an?) (?:inspector|adjuster)\b/i.test(text) ? text : sourceSentence(entry);
+    });
 }
 
 function refreshReportSummary() {
@@ -103,7 +117,7 @@ function refreshReportSummary() {
     roofForm.textContent = gableAssumption(record);
     roofForm.hidden = !roofForm.textContent;
     const entries = reportObservations(record);
-    const signature = JSON.stringify([record.id, entries]);
+    const signature = JSON.stringify(['first-person', record.id, entries]);
     if (activeSummary?.signature === signature) return activeSummary.promise;
     activeSummary?.controller.abort();
     const controller = new AbortController();
