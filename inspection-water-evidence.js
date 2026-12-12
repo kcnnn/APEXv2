@@ -29,6 +29,7 @@ export const manualWaterChecks = {
     baseboard: 'Baseboard with a readable tape measure',
     casing: 'Door casing with a readable tape measure'
 };
+export const waterTrimKeys = ['baseboard', 'casing'];
 export const waterEvidenceForSubject = subject => tasks.find(task => task.label === subject)?.key;
 export const waterVisualPresence = {
     Baseboard: 'baseboard-present', 'Door casing': 'casing-present',
@@ -79,7 +80,7 @@ export function waterRoomPhotoLabel(room, subject, area) {
 export const waterEvidenceKeys = [...tasks.map(task => task.key), 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
 
 export const waterPhotoInstructions = `For interior water-loss photos, set waterEvidence to an array of qualifying visible evidence tags. Use only the image to verify each tag. A note, filename, or requested photo is never proof. Rules:
-overview: a wide room view showing the layout of the room and the relationship between multiple fixtures, walls, or openings. A shot centered on a sink basin and faucet is a Sink detail, even if the countertop, mirror, or cabinet appears around it. A single cabinet, toilet, doorway, plumbing connection or trim detail is also a component shot. For component shots use view Detail or Close-up and give the dominant visible subject. Use Overview and the overview evidence tag only for a genuine room-wide shot.
+overview: a wide room view showing the layout of the room and the relationship between multiple fixtures, walls, or openings. A shot centered on a sink basin and faucet is a Sink detail, even if the countertop, mirror, or cabinet appears around it. A single cabinet, toilet, doorway, plumbing connection or trim detail is also a component shot. For component shots use view Detail or Close-up and give the dominant visible subject. A context shot showing the floor together with doors and walls is a room overview even when the floor occupies most of the frame. Use Floor only for a shot specifically framed to document the floor itself. Set waterFraming to "room-context" for an overview, "detail" for an isolated subject, or "" if unclear.
 supply-line: the plumbing supply line or connection is clearly visible. Do not infer that it leaked.
 moisture: a moisture meter display with a legible reading. A tight crop of the meter is acceptable. Do not require that the probe contact is visible in the same frame.
 hinge: a close-up of the cabinet hinge and its mounting.
@@ -115,7 +116,10 @@ export function waterFollowups(room, photos, context, reportedCause, record) {
     for (const photo of photos) {
         const check = record.notes['fieldPhotoReview:' + photo.revision];
         if (!photo.qualityWarning && check?.subjectId === room.id && !check.issue && !check.failed) {
-            (check.waterEvidence || []).forEach(key => verified.add(key));
+            (check.waterEvidence || []).forEach(key => {
+                const uncheckedTrim = waterTrimKeys.includes(key) && !check.waterVerifiedTrim?.includes(key);
+                verified.add(uncheckedTrim ? key + '-present' : key);
+            });
         }
         const confirmation = record.notes['waterEvidenceConfirmed:' + photo.revision];
         if (confirmation?.room === room.id) confirmation.keys.forEach(key => verified.add(key));

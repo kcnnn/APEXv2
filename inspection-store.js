@@ -45,6 +45,17 @@ function normalizeBathroomPhotoLabel(label, note = '') {
     return underSink || !separateStorage.test(label + ' ' + note) ? label.replace(cabinet, '$1Vanity') : label;
 }
 
+function normalizeWaterTrimLabel(label, photo, notes) {
+    const match = / · (Baseboard|Door casing)(?: · Tape measure| measurement)(?= · |$)/i.exec(label);
+    if (!match || !photo.fieldCaptureShot?.startsWith('water-')) return label;
+    const kind = match[1].toLowerCase() === 'baseboard' ? 'baseboard' : 'casing';
+    const check = notes?.['fieldPhotoReview:' + photo.revision];
+    const confirmed = notes?.['waterEvidenceConfirmed:' + photo.revision];
+    if ((check?.subjectId === photo.fieldCaptureShot && check.waterVerifiedTrim?.includes(kind)) ||
+        (confirmed?.room === photo.fieldCaptureShot && confirmed.keys?.includes(kind))) return label;
+    return label.replace(match[0], ' · ' + match[1]);
+}
+
 function readInspectionRecord() {
     try {
         const record = JSON.parse(localStorage.getItem(INSPECTION_STORE_KEY)) || {
@@ -65,8 +76,11 @@ function readInspectionRecord() {
         for(const photo of Object.values(record.photos || {})) {
             if (!photo.guidedLabelEdited) {
                 const note = record.observations[photo.fieldCaptureNoteId]?.details ?? '';
-                if (typeof photo.label === 'string') photo.label = normalizeBathroomPhotoLabel(photo.label, note);
-                if (typeof photo.guidedLabel === 'string') photo.guidedLabel = normalizeBathroomPhotoLabel(photo.guidedLabel, note);
+                for (const key of ['label', 'guidedLabel']) {
+                    if (typeof photo[key] === 'string') {
+                        photo[key] = normalizeWaterTrimLabel(normalizeBathroomPhotoLabel(photo[key], note), photo, record.notes);
+                    }
+                }
             }
             if (typeof photo.guidedLabel === 'string') photo.guidedLabel = normalizeGuidedPhotoLabel(photo.guidedLabel);
             const captureStage = /^(.*?) · Photo \d+$/.exec(photo.label || '')?.[1];

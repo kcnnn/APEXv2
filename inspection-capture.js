@@ -1,4 +1,4 @@
-import { waterRooms, spokenWaterRooms, waterSubjects, waterFixtureSubjects, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=7';
+import { waterRooms, spokenWaterRooms, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=8';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -70,7 +70,7 @@ let editingFieldNoteId;
 let fieldNoteBatch;
 let clarifyingLocation = false;
 let activeLocationGroup;
-const photoCheckVersion = item => item.waterRoom ? (item.id.endsWith('bathroom') ? 13 : 11) : locatesWaterRoom(item) ? 14 : item.elevationKey ? 6 : 5;
+const photoCheckVersion = item => item.waterRoom ? 15 : locatesWaterRoom(item) ? 16 : item.elevationKey ? 6 : 5;
 const locatesWaterRoom = item => item === automatic && session.loss === 'water';
 const recognizableWaterRooms = waterRooms.filter(room => room.id === 'water-bathroom' || !room.id.endsWith('-bathroom'));
 
@@ -699,7 +699,7 @@ async function savePhoto(file, target, canvas, shot) {
             .reverse().find(note => note.fieldCaptureBatch === batch && note.details);
         const location = batchNote ? subjectFor(batchNote.fieldCaptureShot) :
             target === automatic && session.loss === 'water' && session.waterRoom ? subjectFor(session.waterRoom) : target;
-        const label = task?.kind.startsWith('water-') ? waterRoomPhotoLabel(target, task.label)
+        const label = task?.kind.startsWith('water-') ? waterRoomPhotoLabel(target, waterVisibleSubject(task.label, new Set()))
             : task?.kind === 'measurement' ? target.label + ' · Downspout · Measurement'
             : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(location);
         const saved = await store.recordPhoto(location.section, label, prepared.dataUrl, {
@@ -776,11 +776,12 @@ function photoCheckFormat(allowedSubjects, waterRoom, locateRoom) {
                     documentedDamage: { type: 'array', items: { type: 'string' } },
                     ...(waterRoom ? {
                         waterEvidence: { type: 'array', items: { type: 'string', enum: waterEvidenceKeys } },
-                        waterArea: { type: 'string', enum: waterPhotoAreas }
+                        waterArea: { type: 'string', enum: waterPhotoAreas },
+                        waterFraming: { type: 'string', enum: ['', 'room-context', 'detail'] }
                     } : {}),
                     ...(locateRoom ? { visibleRoom: { type: 'string', enum: ['', ...recognizableWaterRooms.map(room => room.id)] } } : {})
                 },
-                required: ['issue', 'view', 'subject', 'downspoutVisible', 'downspoutSizeInches', 'documentedDamage', ...(waterRoom ? ['waterEvidence', 'waterArea'] : []), ...(locateRoom ? ['visibleRoom'] : [])]
+                required: ['issue', 'view', 'subject', 'downspoutVisible', 'downspoutSizeInches', 'documentedDamage', ...(waterRoom ? ['waterEvidence', 'waterArea', 'waterFraming'] : []), ...(locateRoom ? ['visibleRoom'] : [])]
             }
         }
     };
@@ -791,10 +792,10 @@ async function verifyWaterOverview(mediaType, base64Data) {
         apiKey: window.getAPIKey(), signal: AbortSignal.timeout(15000),
         payload: {
             model: 'gpt-4.1', max_tokens: 100,
-            system: 'Check whether this single photo is framed on one dominant fixture or surface. Use the image alone. A close view centered on the basin and faucet is Sink even when some countertop, mirror or cabinetry is visible. Use Vanity for a shot centered on a cabinet with a countertop and sink. Use Storage cabinet for clearly separate cabinetry without a sink. Return the dominant subject from the list only if it is unmistakable. Return an empty subject for a room-wide view or if unsure.',
+            system: 'Check whether this single photo is framed on one dominant fixture or surface. Use the image alone. A close view centered on the basin and faucet is Sink even when some countertop, mirror or cabinetry is visible. Use Vanity for a shot centered on a cabinet with a countertop and sink. Use Storage cabinet for clearly separate cabinetry without a sink. A photo that shows the room in context, with floor, walls and doors together, is a room overview even when the floor fills the foreground. Set roomContext true in that case, with an empty subject. Otherwise return the dominant subject only when clearly framed as a detail, or leave it empty.',
             text: { format: { type: 'json_schema', name: 'water_overview_check', strict: true, schema: {
-                type: 'object', additionalProperties: false, required: ['subject'],
-                properties: { subject: { type: 'string', enum: ['', ...waterFixtureSubjects] } }
+                type: 'object', additionalProperties: false, required: ['subject', 'roomContext'],
+                properties: { subject: { type: 'string', enum: ['', ...waterFixtureSubjects] }, roomContext: { type: 'boolean' } }
             } } },
             messages: [{ role: 'user', content: [
                 { type: 'image', source: { media_type: mediaType, data: base64Data } }
@@ -802,8 +803,34 @@ async function verifyWaterOverview(mediaType, base64Data) {
         }
     });
     if (!response.ok) throw new Error('Overview verification unavailable');
-    const { subject } = readPhotoCheck(await response.json());
-    return waterFixtureSubjects.includes(subject) ? subject : '';
+    const { subject, roomContext } = readPhotoCheck(await response.json());
+    return { subject: waterFixtureSubjects.includes(subject) ? subject : '', roomContext: roomContext === true };
+}
+
+async function verifyWaterTrim(mediaType, base64Data) {
+    const response = await window.sendOpenAIRequest({
+        apiKey: window.getAPIKey(), signal: AbortSignal.timeout(15000),
+        payload: {
+            model: 'gpt-4.1', max_tokens: 125,
+            system: 'Look only at this image for an extended tape measure. Do not infer one from trim, tile grout, door edges, a tool casing, or the framing of the photo. Return tool as tape only if physical tape with visible graduations is present. Return the exact numeric marking you can read on that tape as visibleMark, or an empty string. Set aligned true only if the tape clearly measures identifiable baseboard or door casing. Use trim unknown if the trim cannot be identified.',
+            text: { format: { type: 'json_schema', name: 'water_trim_check', strict: true, schema: {
+                type: 'object', additionalProperties: false,
+                required: ['tool', 'trim', 'aligned', 'visibleMark'],
+                properties: {
+                    tool: { type: 'string', enum: ['tape', 'none'] },
+                    trim: { type: 'string', enum: ['unknown', ...waterTrimKeys] },
+                    aligned: { type: 'boolean' }, visibleMark: { type: 'string' }
+                }
+            } } },
+            messages: [{ role: 'user', content: [
+                { type: 'image', source: { media_type: mediaType, data: base64Data } }
+            ] }]
+        }
+    });
+    if (!response.ok) throw new Error('Tape measure verification unavailable');
+    const { tool, trim, aligned, visibleMark } = readPhotoCheck(await response.json());
+    const readable = typeof visibleMark === 'string' && /^\d+(?:[./]\d+)?$/.test(visibleMark.trim());
+    return tool === 'tape' && aligned === true && readable && waterTrimKeys.includes(trim) ? trim : '';
 }
 
 async function checkPhoto(item, photo, context) {
@@ -839,19 +866,35 @@ async function checkPhoto(item, photo, context) {
             responseStatus = response.status;
             throw new Error('Photo review unavailable');
         }
-        const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage, waterEvidence, waterArea, visibleRoom } = readPhotoCheck(await response.json());
+        const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage, waterEvidence, waterArea, waterFraming, visibleRoom } = readPhotoCheck(await response.json());
         if (!photoIssueValues.includes(issue)) throw new Error('Unexpected review result');
         const foundDownspout = downspoutVisible === true || (allowedSubjects?.includes('Downspout') && subject === 'Downspout');
         const existingDownspout = item.elevationKey && elevationDownspoutEvidence(item, store.get(), savedPhotos());
         const visible = foundDownspout || (item.elevationKey && photo.fieldCaptureTask !== 'measurement' &&
             !existingDownspout.visible && await scanElevationDownspout(mediaType, base64Data, edges));
         const labeledOverview = / · (?:room )?overview$/i.test(photo.guidedLabel || photo.label || '');
+        const overviewIntent = reviewWater && (photo.fieldCaptureTask === 'water-overview' ||
+            waterNarrationSubject(context) === 'Overview');
+        const waterTags = reviewWater && !issue && Array.isArray(waterEvidence)
+            ? waterEvidence.filter(key => waterEvidenceKeys.includes(key)) : [];
+        const trimSubject = waterTrimKeys.includes(waterEvidenceForSubject(subject));
+        const trimTags = waterTags.filter(key => waterTrimKeys.includes(key));
+        const trim = reviewWater && !issue && !photo.qualityWarning &&
+            (trimSubject || trimTags.length || waterTrimKeys.some(key => photo.fieldCaptureTask === 'water-' + key))
+            ? await verifyWaterTrim(mediaType, base64Data) : '';
+        const verifiedWater = new Set(waterTags.filter(key => !waterTrimKeys.includes(key)));
+        if (trim) verifiedWater.add(trim);
+        // An unsuccessful measurement check may still show that the trim is present.
+        for (const key of trimTags) verifiedWater.add(key + '-present');
         const specificWaterSubject = waterSubjects.includes(subject) && subject !== 'Overview';
-        const hasDetailEvidence = Array.isArray(waterEvidence) &&
-            waterEvidence.some(key => key !== 'overview' && waterEvidenceLabel(key));
-        const fixture = reviewWater && !issue && !photo.guidedLabelEdited && !specificWaterSubject && !hasDetailEvidence &&
-            (labeledOverview || view === 'Overview' || subject === 'Overview' || (Array.isArray(waterEvidence) && waterEvidence.includes('overview')))
-            ? await verifyWaterOverview(mediaType, base64Data) : '';
+        const hasDetailEvidence = [...verifiedWater].some(key => key !== 'overview' && waterEvidenceLabel(key));
+        const surfaceSubject = ['Floor', 'Wall', 'Ceiling'].includes(subject);
+        const overviewAudit = reviewWater && !issue && !photo.guidedLabelEdited && !overviewIntent &&
+            waterFraming !== 'room-context' && !hasDetailEvidence &&
+            (surfaceSubject || (!trim && (trimSubject || trimTags.length)) || (!specificWaterSubject &&
+                (labeledOverview || view === 'Overview' || subject === 'Overview' || verifiedWater.has('overview'))))
+            ? await verifyWaterOverview(mediaType, base64Data) : null;
+        const roomContext = overviewIntent || waterFraming === 'room-context' || overviewAudit?.roomContext;
         const latest = store.get();
         const currentPhoto = latest.photos[photo.id];
         if (latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
@@ -868,11 +911,9 @@ async function checkPhoto(item, photo, context) {
                 item = room;
             }
         }
-        const verifiedWater = new Set(reviewWater && !issue && Array.isArray(waterEvidence)
-            ? waterEvidence.filter(key => waterEvidenceKeys.includes(key)) : []);
-        const visibleSubject = fixture || (reviewWater && specificWaterSubject
+        const visibleSubject = overviewAudit?.subject || (reviewWater && specificWaterSubject
             ? waterVisibleSubject(subject, verifiedWater) : '');
-        if (visibleSubject || hasDetailEvidence) verifiedWater.delete('overview');
+        if (!roomContext && (visibleSubject || hasDetailEvidence)) verifiedWater.delete('overview');
         if (!issue && Object.hasOwn(waterVisualPresence, visibleSubject)) {
             verifiedWater.add(waterVisualPresence[visibleSubject]);
         }
@@ -880,11 +921,23 @@ async function checkPhoto(item, photo, context) {
             ? visibleSubject : [...verifiedWater].map(waterEvidenceLabel).find(Boolean);
         const viewLabel = view === 'Overview' && !subject ? ['Overview']
             : ['Close-up', 'Detail'].includes(view) && allowedSubjects?.includes(subject) ? [subject, view] : [];
-        const waterSubject = subjectFromEvidence || visibleSubject ||
+        const waterSubject = roomContext ? 'Overview' : subjectFromEvidence || visibleSubject ||
             (view === 'Overview' || subject === 'Overview' ? 'Overview' : '');
         const waterLabel = waterSubject || issue === 'Photo may show a different subject'
-            ? waterRoomPhotoLabel(item, waterSubject, waterPhotoAreas.includes(waterArea) && waterArea) : locateRoom ? item.label : photo.label;
+            ? waterRoomPhotoLabel(item, waterSubject, waterSubject !== 'Overview' && waterPhotoAreas.includes(waterArea) && waterArea) : locateRoom ? item.label : photo.label;
         const measured = !issue && foundDownspout && Number.isFinite(downspoutSizeInches) && downspoutSizeInches > 0;
+        const prior = latest.notes[key];
+        // A later general check can miss a previously identified downspout in the same image.
+        const priorSameArea = prior?.subjectId === photo.fieldCaptureShot;
+        store.note(key, {
+            issue, context, subjectId: item.id, version: photoCheckVersion(item),
+            downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
+            downspoutSizeInches: measured ? downspoutSizeInches : priorSameArea ? prior.downspoutSizeInches ?? null : null,
+            ...(reviewWater ? { waterEvidence: [...verifiedWater], waterSubject, waterVerifiedTrim: trim ? [trim] : [],
+                waterArea: waterPhotoAreas.includes(waterArea) ? waterArea : '' } : {}),
+            documentedDamage: !issue && Array.isArray(documentedDamage)
+                ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
+        });
         if (measured && item.elevationKey) {
             store.labelGuidedPhotos(recordId, [{
                 id: photo.id, revision: photo.revision,
@@ -897,18 +950,6 @@ async function checkPhoto(item, photo, context) {
                 id: photo.id, revision: photo.revision, label: viewLabel.length ? [photoLabel(item), ...viewLabel].join(' · ') : photo.label
             }]);
         }
-        const prior = latest.notes[key];
-        // A later general check can miss a previously identified downspout in the same image.
-        const priorSameArea = prior?.subjectId === photo.fieldCaptureShot;
-        store.note(key, {
-            issue, context, subjectId: item.id, version: photoCheckVersion(item),
-            downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
-            downspoutSizeInches: measured ? downspoutSizeInches : priorSameArea ? prior.downspoutSizeInches ?? null : null,
-            ...(reviewWater ? { waterEvidence: [...verifiedWater], waterSubject,
-                waterArea: waterPhotoAreas.includes(waterArea) ? waterArea : '' } : {}),
-            documentedDamage: !issue && Array.isArray(documentedDamage)
-                ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
-        });
         renderFieldEvidence();
         if (reviewShown) renderReviewThumbnails(savedPhotos());
     } catch {
@@ -1273,7 +1314,7 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
 function narratedPhotoLabel(item, transcript) {
     if (item.waterRoom) {
         const subject = waterNarrationSubject(transcript);
-        return waterRoomPhotoLabel(item, subject, waterNarrationArea(transcript));
+        return waterRoomPhotoLabel(item, waterVisibleSubject(subject, new Set()), subject === 'Overview' ? '' : waterNarrationArea(transcript));
     }
     const component = refinementsFor(item)?.slice().sort((a, b) => b.length - a.length)
         .find(subject => new RegExp('\\b' + subject + 's?\\b', 'i').test(transcript));
