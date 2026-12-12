@@ -56,7 +56,7 @@ const { chromium } = require('playwright');
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
         await page.goto(url);
         await page.evaluate(() => {
-            InspectionStore.note('fieldCapture', { loss: 'hail', active: 'right', taps: 0, ai: true });
+            InspectionStore.note('fieldCapture', { loss: 'hail', locationWorkflow: 'automatic', active: 'right', taps: 0, ai: true });
             localStorage.setItem('chatgpt_api_key', 'sk-test');
         });
         await page.reload();
@@ -71,6 +71,7 @@ const { chromium } = require('playwright');
         await page.getByText('Note the downspout material (aluminum, plastic, steel, or other) and whether it is painted.', { exact: true }).waitFor();
         assert.equal(elevationImageCounts[0], 3);
 
+        await page.locator('#photoLocations > summary').click();
         await page.getByRole('button', { name: 'Front elevation', exact: true }).click();
         await page.getByRole('button', { name: 'Start voice note' }).click();
         await page.getByRole('button', { name: 'Stop voice note' }).click();
@@ -102,6 +103,7 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: /Right elevation · Take a close-up of the downspout/ }).waitFor();
         assert.equal(await page.getByRole('button', { name: /Front elevation · Take a close-up of the downspout/ }).count(), 0);
         await page.getByRole('button', { name: 'Back to capture' }).click();
+        await page.locator('#photoLocations > summary').click();
         await page.getByRole('button', { name: 'Left elevation', exact: true }).click();
         await shutter.click();
         await page.locator('#progressText').getByText('4 photos captured').waitFor();

@@ -257,6 +257,8 @@ window.InspectionStore = {
         Object.assign(photo, target);
         delete photo.guidedLabel;
         delete photo.guidedLabelEdited;
+        delete photo.fieldCaptureBatch;
+        delete photo.fieldCaptureNoteId;
         writeInspectionRecord(record);
     },
     async saveFieldRecording(recordId, observation, audio) {
@@ -305,10 +307,21 @@ window.InspectionStore = {
         delete record.deletedItems[token];
         writeInspectionRecord(record);
     },
-    saveObservation(value, { clearDraft = true } = {}) {
+    saveObservation(value, { clearDraft = true, fieldPhotoLocation } = {}) {
         const record = readInspectionRecord();
         const id = value.id || inspectionId();
         record.observations[id] = { ...value, id, source: 'Inspector note', updatedAt: new Date().toISOString() };
+        if (fieldPhotoLocation && value.fieldCaptureBatch) {
+            for (const photo of Object.values(record.photos)) {
+                if (photo.fieldCaptureBatch !== value.fieldCaptureBatch ||
+                    (photo.fieldCaptureShot !== 'auto' && photo.fieldCaptureNoteId !== id)) continue;
+                if (photo.fieldCaptureShot !== fieldPhotoLocation.fieldCaptureShot) {
+                    delete photo.guidedLabel;
+                    delete photo.guidedLabelEdited;
+                }
+                Object.assign(photo, fieldPhotoLocation, { fieldCaptureNoteId: id });
+            }
+        }
         if (clearDraft) delete record.notes.fieldDraft;
         writeInspectionRecord(record);
         return id;

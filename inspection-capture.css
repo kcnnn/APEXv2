@@ -154,3 +154,12 @@ main:has(#capture[data-risk]:not([hidden])) #settings { display: none; }
 
 #measureDownspout { margin: .45rem 0; }
 #measuredDownspout { margin: .45rem 0; color: #4d5155; font-size: .9rem; }
+
+#cameraTarget:empty { display: none; }
+#photoLocations { margin: .65rem 0; }
+#photoLocations > summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 650; }
+#automaticLocation { margin: 0 0 .4rem; }
+#photoLocationPrompt { margin: .55rem 0; }
+#photoLocationPrompt p { margin: 0 0 .35rem; }
+#voiceFallback[data-listening] textarea { min-height: 4rem; }
+#voiceFallback[data-listening] button, #voiceFallback[data-listening] small { display: none; }

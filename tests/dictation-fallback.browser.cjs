@@ -25,7 +25,7 @@ const { chromium } = require('playwright');
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
         await page.goto(url);
         await page.evaluate(() => {
-            InspectionStore.note('fieldCapture', { loss: 'hail', active: 'front', taps: 0 });
+            InspectionStore.note('fieldCapture', { loss: 'hail', locationWorkflow: 'automatic', active: 'front', taps: 0 });
         });
         await page.reload();
         const start = page.getByRole('button', { name: 'Start voice note', exact: true });
@@ -70,7 +70,9 @@ const { chromium } = require('playwright');
         });
         await page.reload();
         await page.locator('#savedFieldNotes').getByText(/Downspout is aluminum and painted/).waitFor();
+        await page.evaluate(() => { window.speechFailure = 'network'; });
         await page.getByRole('button', { name: 'Start voice note', exact: true }).tap();
+        await page.getByRole('button', { name: 'Record voice note', exact: true }).tap();
         await page.getByText('Recording on this device…').waitFor();
         await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
         await page.waitForFunction(() => Object.values(InspectionStore.get().observations)

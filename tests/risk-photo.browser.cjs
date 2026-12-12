@@ -25,7 +25,7 @@ const { chromium } = require('playwright');
         await page.goto(capture);
         await page.evaluate(async () => {
             await navigator.serviceWorker.ready;
-            InspectionStore.note('fieldCapture', { loss: 'hail', active: 'risk', taps: 0, ai: true });
+            InspectionStore.note('fieldCapture', { loss: 'hail', locationWorkflow: 'automatic', active: 'risk', taps: 0, ai: true });
             localStorage.setItem('chatgpt_api_key', 'sk-test');
         });
         await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -40,11 +40,11 @@ const { chromium } = require('playwright');
         assert.equal(await page.locator('#preview').evaluate(video => video.srcObject), null);
         await page.locator('#progressText').getByText('1 photo captured').waitFor();
         assert.equal(checks, 0);
-        await page.locator('#cameraTarget').getByText('Front elevation', { exact: true }).waitFor();
+        assert.equal(await page.locator('#cameraTarget').textContent(), '');
         await page.getByRole('button', { name: 'Start voice note' }).waitFor();
-        assert.equal(await page.evaluate(() => InspectionStore.get().notes.fieldCapture.active), 'front');
+        assert.equal(await page.evaluate(() => InspectionStore.get().notes.fieldCapture.active), 'auto');
         await page.reload();
-        await page.locator('#cameraTarget').getByText('Front elevation', { exact: true }).waitFor();
+        assert.equal(await page.locator('#cameraTarget').textContent(), '');
 
         await page.goto(base + '/inspection-review.html');
         const reportStatus = page.locator('#reportRiskStatus');

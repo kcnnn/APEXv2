@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=11">
+    <link rel="stylesheet" href="inspection-capture.css?v=12">
 </head>
 <body>
     <main>
@@ -59,6 +59,19 @@
                 <p id="voiceStatus" role="status"></p>
                 <a id="voiceSetup" hidden></a>
             </div>
+            <div class="note-entry">
+                <button id="typeVoiceNote" type="button" aria-controls="voiceFallback" aria-expanded="false">Type a note</button>
+                <form id="voiceFallback" hidden>
+                    <label for="voiceText">Field note</label>
+                    <textarea id="voiceText" rows="3" required aria-describedby="voiceTextHint"></textarea>
+                    <small id="voiceTextHint">You can also use your keyboard’s microphone.</small>
+                    <button type="submit">Save note</button>
+                </form>
+            </div>
+            <div id="photoLocationPrompt" hidden>
+                <p>Where were these photos taken? Say or add the elevation, roof slope, or interior location.</p>
+                <button id="clarifyPhotoLocation" type="button">Add location to note</button>
+            </div>
             <section id="fieldFollowups" hidden aria-labelledby="fieldFollowupsTitle">
                 <h2 id="fieldFollowupsTitle">Photos to take</h2>
                 <ul></ul>
@@ -70,20 +83,15 @@
                 <a id="photoCheckSettings" href="api-setup.html?return=inspection-capture.html">Configure OpenAI for photo checks</a>
                 <button id="photoCheckRetry" type="button" hidden>Retry photo checks</button>
             </div>
-            <div class="note-entry">
-                <button id="typeVoiceNote" type="button" aria-controls="voiceFallback" aria-expanded="false">Type a note</button>
-                <form id="voiceFallback" hidden>
-                    <label for="voiceText">Field note</label>
-                    <textarea id="voiceText" rows="3" required aria-describedby="voiceTextHint"></textarea>
-                    <small id="voiceTextHint">You can also use your keyboard’s microphone.</small>
-                    <button type="submit">Save note</button>
-                </form>
-            </div>
             <details id="fieldNotes" open hidden>
                 <summary>Saved notes</summary>
                 <div id="savedFieldNotes"></div>
             </details>
-            <div id="subjects" aria-label="Photo locations"></div>
+            <details id="photoLocations">
+                <summary>Photo locations</summary>
+                <button id="automaticLocation" type="button" hidden>Use location from notes</button>
+                <div id="subjects"></div>
+            </details>
             <input id="nativePhoto" type="file" accept="image/*" capture="environment" hidden>
             <input id="filePhoto" type="file" accept="image/*,.heic,.heif" hidden>
         </section>
@@ -93,6 +101,7 @@
                 <button id="backButton" type="button">Back to capture</button>
             </div>
             <p id="reviewProgress"></p>
+            <p id="reviewLocationPrompt" hidden></p>
             <p id="gableAssumption"></p>
             <p id="tapCount"></p>
             <h2 id="exceptionCount" aria-live="polite"></h2>
@@ -118,8 +127,8 @@
             <p id="offlineStatus" role="status"></p>
         </details>
     </main>
-    <script src="inspection-store.js?v=7"></script>
+    <script src="inspection-store.js?v=8"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=19"></script>
+    <script type="module" src="inspection-capture.js?v=20"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

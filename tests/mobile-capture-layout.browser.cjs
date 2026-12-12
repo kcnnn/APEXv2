@@ -17,14 +17,14 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Use this note' }).tap();
         await page.getByRole('button', { name: 'Open camera' }).tap();
         await page.getByRole('button', { name: 'Take Risk photo', exact: true }).tap();
-        await page.getByRole('button', { name: 'Front elevation', exact: true }).tap();
+        await page.getByRole('button', { name: 'Open camera' }).tap();
         const shutter = page.getByRole('button', { name: 'Take photo' });
         await page.waitForFunction(() => !document.querySelector('#shutter').disabled);
         await page.evaluate(() => { window.originalStream = document.querySelector('video').srcObject; });
 
         for (const viewport of [portrait, landscape, { width: 320, height: 568 }, portrait]) {
             await page.setViewportSize(viewport);
-            await page.evaluate(() => window.scrollTo(0, document.querySelector('#subjects').offsetTop));
+            await page.evaluate(() => window.scrollTo(0, document.querySelector('#photoLocations').offsetTop));
             for (const id of ['shutter', 'voice', 'addPhoto']) {
                 const box = await page.locator('#' + id).boundingBox();
                 assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, id + ' is reachable');

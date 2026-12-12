@@ -25,6 +25,7 @@ const collateral = { id: 'collateral', label: 'Collateral damage', section: 'Mis
 const ceilings = { id: 'ceilings', label: 'Interior ceilings', section: 'Miscellaneous' };
 const testSquare = { id: 'test-square', label: 'Hail test square', section: 'Hail documentation' };
 const risk = { id: 'risk', label: 'Risk', section: 'Miscellaneous' };
+const automatic = { id: 'auto', label: 'Unlocated photo', section: 'Miscellaneous' };
 const lossDetail = { id: 'loss-detail', label: 'Loss detail', section: 'Miscellaneous' };
 const hailGroups = [
     ['Elevations', [risk, ...elevations]],
@@ -63,16 +64,20 @@ let fileTarget;
 let retakeId;
 let activeFollowup;
 let lastFieldNoteId;
+let editingFieldNoteId;
+let fieldNoteBatch;
+let clarifyingLocation = false;
 let activeLocationGroup;
 const photoCheckVersion = item => item.elevationKey ? 6 : 5;
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
-    : [risk, lossDetail, ...(subjectsByLoss[session.loss] || [])];
+    : [...new Set([risk, lossDetail, ...(subjectsByLoss[session.loss] || []), ...hailSubjects])];
 function subjectFor(id) {
+    if (id === automatic.id) return automatic;
     return items().find(item => item.id === id) ||
         [...slopes, softMetals, collateral, testSquare, ceilings].find(item => item.id === id) || lossDetail;
 }
-const photoLabel = item => session.loss === 'hail' && (hailSlopes.includes(item) || slopes.includes(item))
+const photoLabel = item => hailSlopes.includes(item) || (session.loss === 'hail' && slopes.includes(item))
     ? 'Roof · ' + item.label : item.label;
 
 const activeItem = () => subjectFor(session.active);
@@ -99,7 +104,8 @@ function renderCamera() {
     ui.shutterActions.hidden = !stream;
     ui.openCamera.hidden = !!stream;
     ui.openCamera.disabled = opening || saving;
-    ui.cameraTarget.textContent = activeFollowup?.text || photoLabel(activeItem());
+    ui.cameraTarget.textContent = activeFollowup?.text ||
+        (activeItem() === automatic ? '' : photoLabel(activeItem()));
     ui.shutter.disabled = saving || encoding || !ui.preview.videoWidth;
     ui.closeCamera.disabled = saving || encoding;
     ui.addPhoto.disabled = opening || saving || encoding;
@@ -117,6 +123,8 @@ function render() {
     ui.capture.hidden = !session.loss || reviewShown;
     ui.review.hidden = !reviewShown;
     ui.progressText.textContent = ui.reviewProgress.textContent = progress;
+    ui.automaticLocation.hidden = activeItem() === automatic;
+    ui.photoLocations.hidden = activeItem() === risk;
     if (reviewShown) ui.gableAssumption.textContent = gableAssumption(store.get());
     ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
     ui.aiVoice.checked = !!session.aiVoice;
@@ -240,6 +248,8 @@ function fieldFollowups(item, record, photos) {
 function renderFieldEvidence() {
     const record = store.get();
     const item = activeItem();
+    const lastLocated = item === automatic && record.observations[lastFieldNoteId]?.fieldCaptureShot;
+    const evidenceItem = lastLocated ? subjectFor(lastLocated) : item;
     const notes = Object.values(record.observations).filter(note => note.details &&
         (note.id === lastFieldNoteId || note.fieldCaptureShot === item.id || (!note.fieldCaptureShot &&
             ((item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label))));
@@ -268,14 +278,22 @@ function renderFieldEvidence() {
             return li;
         }));
     };
-    renderPhotoCheckStatus(record, photos, item);
-    const tasks = item === risk ? [] : fieldFollowups(item, record, photos).filter(task =>
+    renderPhotoCheckStatus(record, photos, evidenceItem);
+    const tasks = evidenceItem === risk || evidenceItem === automatic ? [] : fieldFollowups(evidenceItem, record, photos).filter(task =>
         !(stream && activeFollowup?.text === task.text));
     renderTasks(ui.fieldFollowups, tasks);
-    const downspout = item.elevationKey ? elevationDownspoutEvidence(item, record, photos) : null;
+    const downspout = evidenceItem.elevationKey ? elevationDownspoutEvidence(evidenceItem, record, photos) : null;
+    ui.measureDownspout.dataset.location = evidenceItem.id;
     ui.measureDownspout.hidden = !downspout?.usable.length || downspout.visible || downspout.measured ||
-        notesMentionDownspout(photoContext(record, {}, item));
+        notesMentionDownspout(photoContext(record, {}, evidenceItem));
     ui.measuredDownspout.hidden = !downspout?.measured;
+    const unlocated = photos.filter(photo => photo.fieldCaptureShot === automatic.id);
+    const needsLocation = unlocated.some(photo => photo.fieldCaptureNoteId &&
+        record.observations[photo.fieldCaptureNoteId]?.details);
+    ui.photoLocationPrompt.hidden = !needsLocation || item !== automatic;
+    ui.reviewLocationPrompt.hidden = !unlocated.length;
+    ui.reviewLocationPrompt.textContent = unlocated.length === 1 ? '1 photo needs a location.'
+        : `${unlocated.length} photos need a location.`;
     if (reviewShown) {
         renderTasks(ui.reviewFollowups, items().filter(item => item !== risk)
             .flatMap(subject => fieldFollowups(subject, record, photos)));
@@ -314,7 +332,7 @@ function renderExceptions(photos) {
         const check = subject === risk.id ? riskPhotoReview(record, photo) : checks['fieldPhotoReview:' + photo.revision];
         const label = photo.guidedLabel || photo.label;
         const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (check?.subjectId === subject ? check.issue : '');
-        if (check?.subjectId !== subject || check.failed) unchecked++;
+        if (subject !== automatic.id && (check?.subjectId !== subject || check.failed)) unchecked++;
         if (issue) exceptions.push({ photo, number, issue });
     }
     ui.exceptionCount.textContent = exceptions.length
@@ -415,7 +433,13 @@ async function selectShot(item, photoId, followup) {
     reviewShown = false;
     retakeId = photoId;
     activeFollowup = followup;
-    if (session.active !== item.id) lastFieldNoteId = undefined;
+    if (session.active !== item.id) {
+        lastFieldNoteId = undefined;
+        if (editingFieldNoteId && !clarifyingLocation) {
+            editingFieldNoteId = undefined;
+            ui.voiceText.value = '';
+        }
+    }
     session.active = item.id;
     persist();
     ui.captureStatus.textContent = '';
@@ -466,6 +490,7 @@ async function savePhoto(file, target, canvas) {
     const task = activeFollowup;
     const replaces = retakeId || (target === risk ? currentRiskPhoto(store.get())?.[0] : undefined);
     try {
+        const batch = target === automatic ? ensurePhotoBatch() : undefined;
         const prepared = await preparePhoto(file);
         if (!canvas) {
             const image = new Image();
@@ -479,10 +504,14 @@ async function savePhoto(file, target, canvas) {
         const qualityWarning = cameraPhotoWarning(canvas);
         if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
         const id = 'field-photo:' + crypto.randomUUID();
+        const batchNote = batch && Object.values(store.get().observations)
+            .reverse().find(note => note.fieldCaptureBatch === batch && note.details);
+        const location = batchNote ? subjectFor(batchNote.fieldCaptureShot) : target;
         const label = task?.kind === 'measurement' ? target.label + ' · Downspout · Measurement'
-            : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(target);
-        const saved = await store.recordPhoto(target.section, label, prepared.dataUrl, {
-            id, fieldCaptureShot: target.id, elevationKey: target.elevationKey,
+            : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(location);
+        const saved = await store.recordPhoto(location.section, label, prepared.dataUrl, {
+            id, fieldCaptureShot: location.id, elevationKey: location.elevationKey,
+            ...(batch ? { fieldCaptureBatch: batch, fieldCaptureNoteId: batchNote?.id } : {}),
             qualityWarning, convertedFrom: prepared.convertedFrom,
             ...(task ? { fieldCaptureTask: task.kind, fieldCaptureDamage: task.target } : {}),
             ...(replaces ? { fieldCaptureRetakeOf: replaces } : {})
@@ -493,7 +522,7 @@ async function savePhoto(file, target, canvas) {
         if (returnToReview) reviewShown = true;
         retakeId = undefined;
         if (target === risk) {
-            session.active = elevations[0].id;
+            session.active = automatic.id;
             lastFieldNoteId = undefined;
             ui.deviceCamera.hidden = true;
             persist();
@@ -522,10 +551,12 @@ function refinementsFor(item) {
 }
 
 function photoContext(record, photo, item) {
-    return Object.values(record.observations).filter(note =>
-        (photo.id && note.photoId === photo.id) || note.fieldCaptureShot === item.id ||
-        (item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label
-    ).map(note => note.details || '').filter(Boolean).join('\n').slice(-2500);
+    return Object.values(record.observations).filter(note => {
+        if ((photo.id && note.photoId === photo.id) || (photo.fieldCaptureNoteId && note.id === photo.fieldCaptureNoteId)) return true;
+        if (photo.fieldCaptureNoteId && note.fieldCaptureBatch) return false;
+        return note.fieldCaptureShot === item.id ||
+            (item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label;
+    }).map(note => note.details || '').filter(Boolean).join('\n').slice(-2500);
 }
 
 const photoIssueValues = ['', 'Photo appears blurry', 'Photo may show a different subject'];
@@ -677,6 +708,7 @@ async function checkSavedPhotos(retry = false) {
                 if (!window.isAPIKeyConfigured() || !navigator.onLine || record.id !== recordId) return;
                 if (record.photos[photo.id]?.revision !== photo.revision) continue;
                 const item = subjectFor(photo.fieldCaptureShot);
+                if (item === automatic) continue;
                 if (item === risk ? currentRiskPhoto(record)?.[0] !== photo.id : retaken.has(photo.id)) continue;
                 const context = photoContext(record, photo, item);
                 const prior = item === risk ? riskPhotoReview(record, photo) : record.notes['fieldPhotoReview:' + photo.revision];
@@ -773,7 +805,7 @@ async function transcribeSavedNotes() {
     }
 }
 
-async function recordOfflineVoice(target) {
+async function recordOfflineVoice(target, batch) {
     if (recording) return;
     const job = { stopped: false };
     recording = job;
@@ -807,8 +839,9 @@ async function recordOfflineVoice(target) {
                 const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0].type });
                 await store.saveFieldRecording(recordId, {
                     section: target.section, location: target.label, elevationKey: target.elevationKey,
-                    fieldCaptureShot: target.id, details: '', dictated: true
+                    fieldCaptureShot: target.id, fieldCaptureBatch: batch, details: '', dictated: true
                 }, audio);
+                finishPhotoBatch(batch);
                 ui.voiceStatus.textContent = session.aiVoice && navigator.onLine && !window.isAPIKeyConfigured()
                     ? 'Voice recording saved. Set up OpenAI to transcribe it.'
                     : 'Voice recording saved on this device.';
@@ -836,24 +869,59 @@ async function recordOfflineVoice(target) {
     }
 }
 
-function saveVoiceNote(transcript, target, dictated = true, recordedNote) {
+function ensurePhotoBatch() {
+    if (!session.autoBatch) {
+        session.autoBatch = crypto.randomUUID();
+        persist();
+    }
+    return session.autoBatch;
+}
+
+function finishPhotoBatch(batch) {
+    if (!batch || session.autoBatch !== batch) return;
+    delete session.autoBatch;
+    persist();
+}
+
+function spokenLocations(transcript) {
+    const locations = new Set();
+    for (const match of transcript.matchAll(/\b(front|right|rear|back|left|north|east|south|west)[ -]+(elevation|side|slope)\b/gi)) {
+        if (/\b(?:not|rather than)\s+(?:the\s+)?$/i.test(transcript.slice(0, match.index))) continue;
+        const direction = match[1].toLowerCase() === 'back' ? 'rear' : match[1].toLowerCase();
+        if (match[2].toLowerCase() === 'slope' && slopes.some(item => item.id === direction)) locations.add(direction);
+        else if (elevations.some(item => item.id === direction)) {
+            locations.add(direction + (match[2].toLowerCase() === 'slope' ? '-slope' : ''));
+        }
+    }
+    if (/\b(?:interior|living room|kitchen|bedroom|bathroom)\b/i.test(transcript)) locations.add(interior.id);
+    if (/\broof\b/i.test(transcript) && ![...locations].some(id => id.endsWith('-slope') || slopes.some(item => item.id === id))) {
+        locations.add(roof.id);
+    }
+    return [...locations].map(subjectFor);
+}
+
+function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch = recordedNote?.fieldCaptureBatch) {
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
-    const slope = /\b(north|east|south|west|front|right|rear|left)\s+slope\b/i.exec(transcript)?.[1].toLowerCase();
-    const elevation = /\b(front|right|rear|left)\s+elevation\b/i.exec(transcript)?.[1].toLowerCase();
+    const locations = spokenLocations(transcript);
+    const item = locations.length === 1 ? locations[0] : target;
     const hitCount = /\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s+hits?\s+per\s+(?:test\s+)?square\b/i.exec(transcript)?.[1];
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
     const hitsPerSquare = hitCount ? (/^\d+$/.test(hitCount) ? Number(hitCount) : words.indexOf(hitCount.toLowerCase())) : undefined;
-    const item = hailSlopes.find(candidate => candidate.id === slope + '-slope') ||
-        slopes.find(candidate => candidate.id === slope) ||
-        elevations.find(candidate => candidate.id === elevation) || target;
     lastFieldNoteId = store.saveObservation({
         ...(recordedNote ? { ...recordedNote, audioPending: false } : {}),
         section: item?.section || 'Miscellaneous',
-        location: item?.label || '',
+        location: item === automatic ? '' : item.label,
         details: transcript,
-        dictated, fieldCaptureShot: item?.id, elevationKey: item?.elevationKey,
-        ...(hitsPerSquare === undefined ? {} : { hitsPerSquare })
-    }, { clearDraft: false });
+        dictated, fieldCaptureShot: item.id, elevationKey: item.elevationKey,
+        fieldCaptureBatch: batch,
+        hitsPerSquare
+    }, {
+        clearDraft: false,
+        fieldPhotoLocation: batch ? {
+            fieldCaptureShot: item.id, section: item.section, label: photoLabel(item), elevationKey: item.elevationKey
+        } : undefined
+    });
+    finishPhotoBatch(batch);
     renderFieldEvidence();
     void checkSavedPhotos();
 }
@@ -891,6 +959,7 @@ function saveOpeningNote(transcript, dictated = true) {
         details, dictated, reportedLossType: lossNames[loss]
     }, { clearDraft: false });
     session.loss = loss;
+    session.locationWorkflow = 'automatic';
     delete session.openingDraft;
     session.active = risk.id;
     persist();
@@ -920,6 +989,20 @@ function startVoice(button, status, save, onUnavailable) {
     speech.lang = 'en-US';
     speech.continuous = true;
     speech.interimResults = true;
+    const fieldDictation = button === ui.voice;
+    const startingText = fieldDictation ? ui.voiceText.value.trim() : '';
+    if (fieldDictation) {
+        showVoiceFallback();
+        ui.voiceText.readOnly = true;
+        ui.voiceFallback.dataset.listening = '';
+    }
+    const withStartingText = text => [startingText, text].filter(Boolean).join(' ');
+    const releaseEditor = () => {
+        if (fieldDictation) {
+            ui.voiceText.readOnly = false;
+            delete ui.voiceFallback.dataset.listening;
+        }
+    };
     let transcript = '';
     let draft = '';
     let permissionBlocked = false;
@@ -938,6 +1021,7 @@ function startVoice(button, status, save, onUnavailable) {
         const partialText = results.map(result => result[0].transcript).join(' ').trim();
         if (finalText) transcript = finalText;
         if (partialText) draft = partialText;
+        if (fieldDictation && partialText) ui.voiceText.value = withStartingText(partialText);
     };
     speech.onerror = event => {
         if (event.error === 'aborted' && stopRequested) return;
@@ -957,10 +1041,13 @@ function startVoice(button, status, save, onUnavailable) {
         clearTimeout(speechStopTimer);
         recognition = undefined;
         voiceButton = undefined;
+        releaseEditor();
         if (transcript) {
             setVoiceState(button, 'idle');
-            try { save(transcript); }
-            catch (error) { status.textContent = error.message; }
+            try {
+                if (fieldDictation) ui.voiceText.value = withStartingText(transcript);
+                save(withStartingText(transcript));
+            } catch (error) { status.textContent = error.message; }
             return;
         }
         if (button === ui.voice && offlineRecordingAvailable() && !permissionBlocked) preferLocalRecording = true;
@@ -968,7 +1055,7 @@ function startVoice(button, status, save, onUnavailable) {
         if (draft) {
             onUnavailable?.();
             const editor = button === ui.openingVoice ? ui.openingText : ui.voiceText;
-            editor.value = [editor.value.trim(), draft].filter(Boolean).join(' ');
+            editor.value = fieldDictation ? withStartingText(draft) : [editor.value.trim(), draft].filter(Boolean).join(' ');
             status.textContent = 'Review and save the draft transcript below.';
         } else {
             const localFallback = button === ui.voice && preferLocalRecording && !permissionBlocked;
@@ -981,6 +1068,7 @@ function startVoice(button, status, save, onUnavailable) {
     catch {
         recognition = undefined;
         voiceButton = undefined;
+        releaseEditor();
         const localFallback = button === ui.voice && offlineRecordingAvailable();
         if (localFallback) preferLocalRecording = true;
         setVoiceState(button, 'idle');
@@ -1030,10 +1118,28 @@ function bindDictation(button, status, save, onUnavailable) {
             return;
         }
         countTap();
-        if (button === ui.voice && offlineRecordingAvailable() &&
-            (session.aiVoice || !navigator.onLine || preferLocalRecording || !SpeechRecognition)) {
-            void recordOfflineVoice(activeItem());
-            return;
+        if (button === ui.voice) {
+            if (!clarifyingLocation && activeItem() === automatic) {
+                const record = store.get();
+                const pending = savedPhotos().filter(photo => photo.fieldCaptureShot === automatic.id);
+                const unresolved = pending.filter(photo => record.observations[photo.fieldCaptureNoteId]?.details);
+                const unresolvedBatches = new Set(unresolved.map(photo => photo.fieldCaptureBatch));
+                if (unresolvedBatches.size === 1 && unresolved.length === pending.length) {
+                    prepareLocationClarification(record.observations[unresolved[0].fieldCaptureNoteId]);
+                }
+            }
+            const target = clarifyingLocation ? automatic : activeItem();
+            if (!clarifyingLocation && editingFieldNoteId) {
+                editingFieldNoteId = undefined;
+                ui.voiceText.value = '';
+            }
+            fieldNoteBatch = target === automatic
+                ? (clarifyingLocation && fieldNoteBatch) || ensurePhotoBatch()
+                : undefined;
+            if (offlineRecordingAvailable() && (!navigator.onLine || preferLocalRecording || !SpeechRecognition)) {
+                void recordOfflineVoice(target, fieldNoteBatch);
+                return;
+            }
         }
         startVoice(button, status, save(), onUnavailable);
     };
@@ -1064,9 +1170,14 @@ ui.typeVoiceNote.onclick = () => {
 bindDictation(ui.openingVoice, ui.openingStatus, () => saveOpeningNote, showOpeningFallback);
 if (!navigator.onLine) showOpeningFallback();
 bindDictation(ui.voice, ui.voiceStatus, () => {
-    const target = activeItem();
+    const target = clarifyingLocation ? automatic : activeItem();
+    const batch = fieldNoteBatch;
+    const original = store.get().observations[editingFieldNoteId];
     return transcript => {
-        saveVoiceNote(transcript, target);
+        saveVoiceNote(transcript, target, true, original, batch);
+        editingFieldNoteId = lastFieldNoteId;
+        fieldNoteBatch = undefined;
+        clarifyingLocation = false;
         ui.voiceStatus.textContent = 'Voice note saved.';
     };
 }, showVoiceFallback);
@@ -1075,7 +1186,13 @@ ui.voiceFallback.onsubmit = event => {
     const note = ui.voiceText.value.trim();
     if (!note) return;
     try {
-        saveVoiceNote(note, activeItem(), false);
+        const original = store.get().observations[editingFieldNoteId];
+        const target = clarifyingLocation || original?.fieldCaptureBatch ? automatic : activeItem();
+        const batch = original?.fieldCaptureBatch || fieldNoteBatch || (target === automatic ? ensurePhotoBatch() : undefined);
+        saveVoiceNote(note, target, original?.dictated || false, original, batch);
+        editingFieldNoteId = undefined;
+        fieldNoteBatch = undefined;
+        clarifyingLocation = false;
         ui.voiceText.value = '';
         ui.voiceFallback.hidden = true;
         ui.typeVoiceNote.setAttribute('aria-expanded', 'false');
@@ -1144,7 +1261,7 @@ for (const input of [ui.nativePhoto, ui.filePhoto]) {
     };
 }
 ui.measureDownspout.onclick = () => {
-    const item = activeItem();
+    const item = subjectFor(ui.measureDownspout.dataset.location);
     try {
         saveVoiceNote('Downspout present.', item, false);
         void selectShot(item, undefined, { item, kind: 'measurement', text: measurementPrompt });
@@ -1155,6 +1272,29 @@ ui.measureDownspout.onclick = () => {
 ui.photoCheckRetry.onclick = () => {
     ui.photoCheckMessage.textContent = 'Retrying photo checks…';
     void checkSavedPhotos(true);
+};
+ui.automaticLocation.onclick = () => {
+    session.active = automatic.id;
+    lastFieldNoteId = undefined;
+    persist();
+    render();
+};
+function prepareLocationClarification(note) {
+    clarifyingLocation = true;
+    editingFieldNoteId = note.id;
+    fieldNoteBatch = note.fieldCaptureBatch;
+    ui.voiceText.value = note.details;
+    showVoiceFallback();
+}
+
+ui.clarifyPhotoLocation.onclick = () => {
+    const record = store.get();
+    const photo = savedPhotos().find(candidate => candidate.fieldCaptureShot === automatic.id &&
+        record.observations[candidate.fieldCaptureNoteId]?.details);
+    const note = photo && record.observations[photo.fieldCaptureNoteId];
+    if (!note) return;
+    prepareLocationClarification(note);
+    ui.voiceText.focus();
 };
 ui.reviewButton.onclick = showReview;
 ui.backButton.onclick = () => {
@@ -1170,9 +1310,13 @@ window.addEventListener('pagehide', () => {
     stopVoice();
 });
 
-// Older sessions may have opened capture on Loss detail before taking any photos.
-if (session.loss && session.active === risk.id && currentRiskPhoto(initial)) {
-    session.active = elevations[0].id;
+// Keep historical labels, but resume older inspections in automatic capture.
+if (session.loss && session.locationWorkflow !== 'automatic') {
+    session.locationWorkflow = 'automatic';
+    session.active = currentRiskPhoto(initial) || savedPhotos().length ? automatic.id : risk.id;
+    persist();
+} else if (session.loss && session.active === risk.id && currentRiskPhoto(initial)) {
+    session.active = automatic.id;
 } else if (session.loss && (!session.active || session.active === lossDetail.id) && !savedPhotos().length) {
     session.active = risk.id;
 }

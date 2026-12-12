@@ -1,4 +1,4 @@
-const cacheName = 'apex-inspection-shell-16';
+const cacheName = 'apex-inspection-shell-17';
 const shell = [
     'index.html', 'home.css', 'home.js',
     'inspection-capture.html', 'inspection-capture.css', 'inspection-capture.js', 'inspection-roof-form.js', 'inspection-risk-photo.js', 'inspection-damage-notes.js', 'inspection-downspout-evidence.js',
