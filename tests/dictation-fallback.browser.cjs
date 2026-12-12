@@ -177,10 +177,12 @@ const { chromium } = require('playwright');
         assert.equal(await page.evaluate(() => window.microphoneTracks.every(track => track.readyState === 'ended')), true);
         assert.equal(transcriptions, 5);
 
-        // Mobile Safari can return native text on the first take and fail when restarting.
+        // Without a transcription key Safari still uses native recognition.
+        // Once configured, even the first recorded take uses a single microphone.
         await page.reload();
         await page.evaluate(() => {
             Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' });
+            localStorage.removeItem('chatgpt_api_key');
             window.speechFailure = 'native-works';
         });
         await page.getByRole('button', { name: 'Open camera' }).tap();
@@ -189,6 +191,7 @@ const { chromium } = require('playwright');
         await start.waitFor();
         assert.equal(transcriptions, 5);
         assert.match(await field.inputValue(), /I checked the front door\.$/);
+        await page.evaluate(() => localStorage.setItem('chatgpt_api_key', 'sk-test'));
         await start.tap();
         await page.getByText('Recording on this device…').waitFor();
         await page.waitForFunction(() => document.getElementById('voiceText').value

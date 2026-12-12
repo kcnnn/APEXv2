@@ -48,10 +48,17 @@ export function startVoicePreview(onText) {
     const queued = [];
     const passages = [];
     let transcribing = false;
+    let processor, flushed;
+    // Retain the preview samples only until MediaRecorder delivers its first
+    // bytes. Bound memory even if a broken recorder never produces a chunk.
+    let backup = [];
+    let audibleInput = false;
+    const discardBackup = () => { backup = undefined; };
     const stop = () => {
         if (abort.signal.aborted) return;
         abort.abort();
         queued.length = 0;
+        discardBackup();
         void audio.close().catch(() => {});
     };
     void audio.resume().catch(stop);
@@ -87,13 +94,21 @@ export function startVoicePreview(onText) {
         async attach(microphone) {
             if (abort.signal.aborted) return;
             try {
-                await audio.audioWorklet.addModule(new URL('./inspection-voice-processor.js', import.meta.url));
+                await audio.audioWorklet.addModule(new URL('./inspection-voice-processor.js?v=2', import.meta.url));
                 if (abort.signal.aborted) return;
-                const processor = new AudioWorkletNode(audio, 'apex-voice-preview');
+                processor = new AudioWorkletNode(audio, 'apex-voice-preview');
                 processor.port.onmessage = event => {
                     if (abort.signal.aborted) return;
+                    const { samples, audible, final } = event.data;
+                    // Include quiet intervals in a recovered recording so the
+                    // timestamps still line up with each shutter tap.
+                    if (backup && backup.length >= 20 && !final) discardBackup();
+                    backup?.push(samples);
+                    audibleInput ||= audible;
+                    if (final) return flushed?.();
+                    if (!audible || flushed) return;
                     if (queued.length === 2) queued.shift();
-                    queued.push(event.data);
+                    queued.push(samples);
                     void transcribe();
                 };
                 const mute = audio.createGain();
@@ -101,6 +116,30 @@ export function startVoicePreview(onText) {
                 audio.createMediaStreamSource(microphone).connect(processor);
                 processor.connect(mute).connect(audio.destination);
             } catch {
+                stop();
+            }
+        },
+        discardBackup,
+        async recover() {
+            try {
+                if (!processor || !backup) return null;
+                // Even a note shorter than one three-second preview can have audio.
+                await new Promise(resolve => {
+                    flushed = resolve;
+                    processor.port.postMessage('flush');
+                    setTimeout(resolve, 300);
+                });
+                if (!audibleInput || !backup) return null;
+                const samples = new Float32Array(backup.reduce((n, part) => n + part.length, 0));
+                let offset = 0;
+                for (const part of backup) {
+                    samples.set(part, offset);
+                    offset += part.length;
+                }
+                return waveFile(samples, audio.sampleRate);
+            } catch {
+                return null;
+            } finally {
                 stop();
             }
         },
