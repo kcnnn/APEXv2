@@ -1,103 +1,57 @@
-# Roof Inspection Wizard
+# APEX field inspections
 
-A mobile-first web application for comprehensive roof inspections with AI-powered analysis using ChatGPT API.
+[Open Apex](https://kcnnn.github.io/APEXv2/) · [Field capture](https://kcnnn.github.io/APEXv2/inspection-capture.html) · [Backup and restore](INSPECTION-BACKUP.md)
 
-## Features
+Apex helps an adjuster photograph a loss, dictate observations and leave with a consistent inspection file while staying available to the insured. The camera is the primary workspace. The detailed workspace supports structured observations and specialized roof documentation.
 
-- **7-Step Inspection Process**: Complete roof inspection workflow
-- **AI-Powered Analysis**: ChatGPT integration for photo analysis
-- **Mobile-First Design**: Optimized for field use on mobile devices
-- **Professional Reports**: AI-generated detailed inspection reports
-- **Hail Damage Assessment**: Specialized 10'x10' test square methodology
+## Field workflow
 
-## Inspection Steps
+1. Describe the reported loss and where you are inspecting. For example, “I’m here for a supply line leak under the sink in the hall bathroom.”
+2. Open the camera. Allow camera and microphone access. Describe the room and each subject as you take photos. Pause and resume dictation as needed. The section stays active across recordings.
+3. Use **New section** when moving to another room or area. Return to earlier areas with **Go to section**. Take the photos needed to tell the story of the loss.
+4. Open **Review** to see follow-ups, labeled thumbnails and saved notes. Tap a prompt to capture missing evidence. Tap a thumbnail to adjust its location or detail, or to confirm readable evidence.
+5. Open the inspection record to review the summary, unpriced Xactimate scope and supporting photos. Check quantities and codes before relying on the scope. Download the report and labeled ZIP. Keep a separate private backup before replacing the inspection.
 
-1. **Elevation Photos** - 4 elevation photos (front, right, rear, left)
-2. **Roof Edge Inspection** - Gutter measurement + underlayment photos
-3. **Ridge Inspection** - Ridge closeup + under-ridge photos
-4. **Roof Overview** - 8 clockwise overview photos
-5. **Roof Accessories** - Flexible documentation of all roof accessories
-6. **Hail Test Square** - 10'x10' test square with hail damage assessment
-7. **Insured Interview** - Damage discussion + satellite verification + Zelle payment
+## File quality
 
-## Setup Instructions
+Use the room or area first, followed by its identifier, then the subject and detail.
 
-### 1. Clone the Repository
-```bash
-git clone <your-repo-url>
-cd roof-inspection-wizard
+| Evidence | Example caption |
+| --- | --- |
+| Wide view of a room, including doors and flooring | Bathroom · Overview |
+| Sink basin and faucet in a bathroom | Bathroom · Sink |
+| Plumbing compartment below a bathroom sink | Bathroom · Vanity · Under sink |
+| A readable tape across the baseboard | Bedroom · Daughter · Baseboard measurement |
+| Roof detail | Roof · Front slope · Shingle · Close-up |
+
+Dictation gives a photo context. A request to photograph a measurement by itself cannot verify a readable scale. A caption correction and a manual confirmation of evidence are separate actions. The inspector remains responsible for reviewing findings, ambiguous subjects and readings.
+
+The HTML report groups field photos and notes by area. Linked observations and scope items point to the supporting photos. The download embeds larger previews for measurements and moisture meters when available, within a mobile memory budget. Use the ZIP to inspect full-size originals. The backup also includes private data such as deleted items and saved recordings.
+
+## Offline use and privacy
+
+- Load the app online over HTTPS and wait for the offline readiness message before going into an area without service. Capture, organize and review saved records on the same device and browser profile. Reopen Field capture or Review when connected to finish queued work.
+- Live speech recognition depends on the browser, device, permissions and network. Browser speech services may transmit audio to their provider. If live speech is unavailable, use local recording where supported or type the observation.
+- Automatic AI photo checks and queued transcription use a separately configured OpenAI API key. A ChatGPT sign-in does not configure API access. AI features can transmit claim photos, note text and recordings to OpenAI and incur API charges.
+- This static app stores the key in browser local storage. Use a trusted device and follow applicable privacy requirements. For a shared deployment, move API credentials to an authenticated server and enforce access and retention rules there.
+- Inspection metadata and thumbnails are stored in local storage. Original images and saved audio use IndexedDB. Browser storage can fill up or be cleared. Verify a backup before clearing site data or starting a new inspection.
+
+## Local development
+
+Serve the repository on localhost and open `http://127.0.0.1:8000/`. Use HTTPS on a physical phone so camera, microphone and service worker APIs are available.
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-### 2. Start the Server
-```bash
-python3 -m http.server 8000
+With Node.js, Playwright and Chrome installed, run the field regression checks in another shell. Set `APEX_CHROMIUM` to an alternate Chromium executable or `APEX_TEST_URL` to a different local server if needed.
+
+```sh
+node --test --test-concurrency=3 tests/*.test.* tests/{home-workspace-choice,capture-sections,dictation-fallback,automatic-capture,offline-capture,water-capture,field-capture,field-evidence,estimate-report,risk-photo,mobile-capture-layout,guided-inspection,review-delete,claim-notes,backup-unified}.browser.cjs
 ```
 
-### 3. Open in Browser
-Navigate to `http://localhost:8000`
-
-### 4. Configure API Key
-- Click "START" on the home page
-- You'll be redirected to the API setup page
-- Enter your OpenAI API key
-- The key is stored locally in your browser
-
-## API Key Setup
-
-**Important**: You need a OpenAI API key to use AI features:
-
-1. Visit [OpenAI API](https://platform.openai.com/api-keys)
-2. Create a new API key
-3. Enter the key in the setup page when prompted
-4. The key is stored locally and never sent to our servers
-
-## Usage
-
-### Mobile Use (Recommended)
-1. Find your computer's IP address
-2. Access from mobile: `http://[YOUR_IP]:8000`
-3. Use camera features for photo capture
-
-### Desktop Use
-1. Access `http://localhost:8000`
-2. Use file upload for photos
-
-## File Structure
-
-```
-├── index.html                 # Home page
-├── api-setup.html            # API key setup
-├── elevation-photos.html     # Step 1: Elevation photos
-├── roof-edge.html           # Step 2: Roof edge inspection
-├── ridge-inspection.html    # Step 3: Ridge inspection
-├── roof-overview.html       # Step 4: Roof overview
-├── roof-accessories.html    # Step 5: Roof accessories
-├── hail-test-square.html    # Step 6: Hail test square
-├── insured-interview.html   # Step 7: Insured interview
-├── styles.css               # Main styles
-├── api-config.js            # API configuration
-└── *.js files               # Step-specific JavaScript
-```
-
-## Security
-
-- API keys are stored locally in browser localStorage
-- No sensitive data is sent to external servers
-- All processing happens client-side
-- The browser sends the key directly to OpenAI to authenticate requests
-
-## Browser Compatibility
-
-- Chrome (recommended)
-- Firefox
-- Safari
-- Edge
-- Mobile browsers
+These tests check application behavior with simulated inputs. Accuracy on actual inspections requires a separate review of private reference photos and an on-device test. Keep photos, recordings, backups, credentials and model responses outside Git.
 
 ## License
 
 This project is for internal use. Please ensure you have proper licensing for any commercial use.
-
-## Support
-
-For technical support or questions, please contact the development team.

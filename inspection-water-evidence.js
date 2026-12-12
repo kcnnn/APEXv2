@@ -114,6 +114,7 @@ export function waterFollowups(room, photos, context, reportedCause, record) {
         const check = record.notes['fieldPhotoReview:' + photo.revision];
         if (!photo.qualityWarning && check?.subjectId === room.id && !check.issue && !check.failed) {
             (check.waterEvidence || []).forEach(key => {
+                if (key === 'overview' && photo.guidedLabelEdited) return;
                 const uncheckedTrim = waterTrimKeys.includes(key) && !check.waterVerifiedTrim?.includes(key);
                 verified.add(uncheckedTrim ? key + '-present' : key);
             });
@@ -126,6 +127,7 @@ export function waterFollowups(room, photos, context, reportedCause, record) {
     const savedOverview = photos.some(photo => {
         const check = record.notes['fieldPhotoReview:' + photo.revision];
         if (photo.qualityWarning || (check?.subjectId === room.id && check.issue)) return false;
+        if (photo.guidedLabelEdited) return / · (?:room )?overview$/i.test(photo.guidedLabel);
         if (check?.subjectId === room.id && !check.failed && check.waterSubject && check.waterSubject !== 'Overview') return false;
         const labeled = / · (?:room )?overview$/i.test(photo.guidedLabel || photo.label || '');
         const note = record.observations[photo.fieldCaptureNoteId];

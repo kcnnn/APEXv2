@@ -23,6 +23,7 @@ const { chromium } = require('playwright');
         const elevationImageCounts = [];
         let rejectNext = true;
         let focusedChecks = 0;
+        let measuredSize = 2.5;
         await page.route('https://api.openai.com/v1/responses', route => {
             const { instructions, input, text: format } = route.request().postDataJSON();
             if (instructions.startsWith('Look only for an identifiable downspout')) {
@@ -49,7 +50,7 @@ const { chromium } = require('playwright');
             const text = JSON.stringify({
                 issue: '', view: doorDetail ? 'Detail' : 'Close-up', subject: doorDetail ? 'Door' : 'Downspout',
                 downspoutVisible: !doorDetail,
-                downspoutSizeInches: evidence.capturePurpose === 'measurement' ? 2.5 : null,
+                downspoutSizeInches: evidence.capturePurpose === 'measurement' ? measuredSize : null,
                 documentedDamage: evidence.capturePurpose === 'damage' ? evidence.reportedDamage : []
             });
             return route.fulfill({ json: { output: [{ content: [{ type: 'output_text', text: '```json\n' + text + '\n```' }] }] } });
@@ -114,6 +115,52 @@ const { chromium } = require('playwright');
         await page.locator('#cameraTarget').getByText('Take a close-up of the downspout with a readable tape measure.').waitFor();
         await page.locator('#cameraPanel').waitFor({ state: 'visible' });
         await page.locator('#savedFieldNotes').getByText('Downspout present.', { exact: true }).waitFor();
+
+        // A requested measurement is only a downspout photo until the scale is readable.
+        measuredSize = null;
+        await shutter.click();
+        await page.waitForFunction(() => {
+            const record = InspectionStore.get();
+            const last = Object.values(record.photos).at(-1);
+            return last.fieldCaptureTask === 'measurement' && last.fieldCaptureShot === 'left' &&
+                !!record.notes['fieldPhotoReview:' + last.revision];
+        });
+        await measurement.waitFor();
+        assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos).at(-1).label),
+            'Left elevation · Downspout');
+
+        // A later review finds no readable scale on the initially accepted front shot.
+        await page.evaluate(() => {
+            const record = InspectionStore.get();
+            const photo = Object.values(record.photos).find(photo => photo.fieldCaptureTask === 'measurement' &&
+                photo.fieldCaptureShot === 'front');
+            const key = 'fieldPhotoReview:' + photo.revision;
+            InspectionStore.note(key, { ...record.notes[key], version: 0 });
+        });
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.getByRole('button', { name: /Front elevation · Take a close-up of the downspout/ }).waitFor();
+        assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos)
+            .some(photo => photo.guidedLabel?.includes('2.5-inch downspout'))), false);
+
+        await page.evaluate(() => {
+            const record = InspectionStore.get();
+            const photo = Object.values(record.photos).find(photo => photo.fieldCaptureTask === 'measurement' &&
+                photo.fieldCaptureShot === 'front');
+            const key = 'fieldPhotoReview:' + photo.revision;
+            InspectionStore.note(key, { ...record.notes[key], downspoutSizeInches: 3, version: 0 });
+            InspectionStore.labelGuidedPhotos(record.id, [{
+                id: photo.id, revision: photo.revision, label: 'Front elevation · 3-inch downspout · Measurement'
+            }]);
+        });
+        rejectNext = true;
+        await page.reload();
+        await page.waitForFunction(() => {
+            const record = InspectionStore.get();
+            const photo = Object.values(record.photos).find(photo => photo.fieldCaptureTask === 'measurement' &&
+                photo.fieldCaptureShot === 'front');
+            const check = record.notes['fieldPhotoReview:' + photo.revision];
+            return check.failed && check.downspoutSizeInches === null && photo.guidedLabel === 'Front elevation · Downspout';
+        });
         console.log('Saved dictation, visually detected downspouts, damage prompts, and verified measurement passed.');
     } finally {
         await browser.close();

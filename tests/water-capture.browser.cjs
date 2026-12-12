@@ -55,7 +55,9 @@ const { chromium } = require('playwright');
                 issue: '', view: '', subject: '', waterArea: '',
                 waterEvidence: ['cabinet-present', 'baseboard-present', 'wall-present']
             };
-            if (/hall bathroom overview/i.test(evidence.inspectorNotes)) {
+            if (evidence.capturePurpose === 'water-overview') {
+                result = { ...result, subject: 'Toilet', view: 'Close-up', waterFraming: 'detail', waterEvidence: ['overview'] };
+            } else if (/hall bathroom overview/i.test(evidence.inspectorNotes)) {
                 result = { ...result, subject: 'Floor', view: 'Detail' };
             } else if (sinkAudit && evidence.provisionalLabel === 'Bathroom · Overview') {
                 result = { ...result, view: 'Overview', waterEvidence: ['overview'] };
@@ -259,8 +261,15 @@ const { chromium } = require('playwright');
             const store = InspectionStore;
             store.startNew();
             store.note('fieldCapture', { loss: 'water', active: 'auto', locationWorkflow: 'automatic' });
-            await store.recordPhoto('Miscellaneous', 'Bathroom · Overview', document.createElement('canvas').toDataURL(), {
-                id: 'saved-sink', fieldCaptureShot: 'water-bathroom'
+            const image = document.createElement('canvas').toDataURL();
+            const noteId = store.saveObservation({
+                section: 'Miscellaneous', fieldCaptureShot: 'water-bathroom', details: 'This is the bathroom overview.'
+            });
+            await store.recordPhoto('Miscellaneous', 'Bathroom · Overview', image, {
+                id: 'saved-sink', fieldCaptureShot: 'water-bathroom', fieldCaptureNoteId: noteId
+            });
+            await store.recordPhoto('Miscellaneous', 'Bathroom · Overview', image, {
+                id: 'prompted-detail', fieldCaptureShot: 'water-bathroom', fieldCaptureTask: 'water-overview'
             });
             const photo = store.get().photos['saved-sink'];
             store.note('fieldPhotoReview:' + photo.revision, {
@@ -269,9 +278,10 @@ const { chromium } = require('playwright');
         });
         sinkAudit = true;
         await page.goto(new URL('inspection-review.html', page.url()).href);
-        await page.getByRole('heading', { name: 'Bathroom · Overview', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'Bathroom · Overview', exact: true }).first().waitFor();
         await page.getByRole('link', { name: 'Check photo labels' }).click();
         await thumbnails.getByRole('button', { name: 'Bathroom · Sink', exact: true }).waitFor();
+        await thumbnails.getByRole('button', { name: 'Bathroom · Toilet', exact: true }).waitFor();
         const savedCheck = await page.evaluate(() => {
             const record = InspectionStore.get();
             return record.notes['fieldPhotoReview:' + record.photos['saved-sink'].revision];

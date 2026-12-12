@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');const {chromium}=require('playwright');
-(async()=>{const browser=await chromium.launch({channel:'chrome',headless:true});try{
- const page=await browser.newPage({viewport:{width:390,height:844}});await page.goto('http://127.0.0.1:8000/inspection-review.html');
+(async()=>{const browser=await chromium.launch({...(process.env.APEX_CHROMIUM ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' }), headless: true});try{
+ const page=await browser.newPage({viewport:{width:390,height:844}});await page.goto((process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-review.html');
  await page.evaluate(async()=>{
   const c=document.createElement('canvas');c.width=120;c.height=100;
   await InspectionStore.recordPhoto('Elevations','Front Elevation',c.toDataURL(),{id:'photo-a'});
@@ -11,7 +11,10 @@ const assert=require('node:assert/strict');const {chromium}=require('playwright'
  const card=page.locator('.review-photo').filter({has:page.locator('[data-delete-id="photo-a"]')});
  assert.match(await card.innerText(),/Mechanical door dent/);assert.match(await card.innerText(),/Original AI review/);assert.match(await card.innerText(),/Manufacturer specification/);assert.doesNotMatch(await card.innerText(),/Unrelated note/);
  await card.screenshot({path:'/tmp/apex-unified-review-mobile.png'});
- await card.getByRole('button',{name:'Edit note',exact:true}).click();assert.equal(await page.locator('[name=details]').inputValue(),'Mechanical door dent');
+ await card.getByRole('button',{name:'Edit note',exact:true}).click();
+ await page.locator('#guidedNoteContext').getByText('Editing a saved observation.').waitFor();
+ assert.equal(await page.locator('#guidedNotes').inputValue(),'Mechanical door dent');
+ await page.goto(new URL('inspection-review.html', page.url()).href);
  await page.evaluate(()=>InspectionStore.deleteReviewItem('photos','photo-b'));
  const original=await page.evaluate(()=>InspectionStore.getPhoto('photo-a'));
  const result=await page.evaluate(async()=>{

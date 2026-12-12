@@ -1,10 +1,10 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ const browser=await chromium.launch({...(process.env.APEX_CHROMIUM ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' }), headless: true});
  try {
   const page=await browser.newPage({viewport:{width:390,height:844}});
-  await page.goto('http://127.0.0.1:8000/inspection-review.html');
+  await page.goto((process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-review.html');
   await page.evaluate(()=>InspectionStore.saveObservation({section:'Elevations',location:'Front',component:'Window screen',condition:'Observed damage',severity:'Moderate',damageTypes:['Wear / deterioration'],details:'Two screens affected.'}));
   await page.locator('#claimNotesOpen').click();
   assert.match(await page.locator('#claimNotesText').inputValue(),/Two screens affected/);

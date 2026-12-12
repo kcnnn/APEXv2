@@ -1,10 +1,10 @@
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ const browser=await chromium.launch({...(process.env.APEX_CHROMIUM ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' }), headless: true});
  try {
   const page=await browser.newPage({viewport:{width:390,height:844}});
-  await page.goto('http://127.0.0.1:8000/inspection-review.html');
+  await page.goto((process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-review.html');
   await page.evaluate(async()=>{
    const c=document.createElement('canvas');c.width=100;c.height=100;
    await InspectionStore.recordPhoto('Elevations','Front Elevation',c.toDataURL(),{id:'test-photo'});

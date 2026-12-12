@@ -24,16 +24,36 @@ function audioDataUrl(blob) {
     });
 }
 async function hash(value) {return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))].map(b=>b.toString(16).padStart(2,'0')).join('');}
+function validateCaptureSections(capture) {
+    if (capture == null) return;
+    const validName = value => typeof value === 'string' && value.trim().length > 0;
+    if (!object(capture) || (capture.sectionOrder != null &&
+        (!Array.isArray(capture.sectionOrder) || !capture.sectionOrder.every(validName)))) {
+        throw new Error('Backup field capture settings are invalid.');
+    }
+    if (capture.namedSections == null) return;
+    if (!Array.isArray(capture.namedSections)) throw new Error('Backup section list is invalid.');
+    const ids = new Set();
+    for (const section of capture.namedSections) {
+        if (!object(section) || !validName(section.id) || !validName(section.label) || ids.has(section.id)) {
+            throw new Error('Each saved room or section needs a unique ID and a name.');
+        }
+        ids.add(section.id);
+    }
+}
+
 export function validateBackup(bundle) {
     if(!object(bundle) || bundle.format!=='apex-inspection-backup' || bundle.version!==1 || !object(bundle.record) || !object(bundle.assets)) throw new Error('Choose a full APEX inspection backup, not a notes-only JSON export.');
     checkTree(bundle);
     const r=bundle.record;
     for(const key of ['photos','observations','notes','absences','sectionStates']) if(!object(r[key])) throw new Error(`Backup ${key} are invalid.`);
+    validateCaptureSections(r.notes.fieldCapture);
     if(typeof r.id!=='string' || (r.deletedItems && !object(r.deletedItems))) throw new Error('Backup record is invalid.');
     for(const [id,note] of Object.entries(r.observations)) if(!object(note)||note.id!==id||typeof note.updatedAt!=='string') throw new Error('Saved observation identity is invalid.');
     for(const e of Object.values(r.deletedItems || {})) if(!object(e) || !['photos','observations'].includes(e.kind) || typeof e.id!=='string' || !object(e.item)) throw new Error('Deleted item is invalid.');
     for(const photo of photosIn(r)) {
         if(!object(photo) || typeof photo.label!=='string' || typeof photo.section!=='string') throw new Error('Photo metadata is invalid.');
+        if (photo.fieldCaptureShot != null && typeof photo.fieldCaptureShot !== 'string') throw new Error('Photo section ID is invalid.');
         if(photo.thumbnail && !imagePattern.test(photo.thumbnail)) throw new Error('A photo thumbnail is invalid.');
         if(photo.originalKey && (typeof photo.originalKey!=='string' || !Object.hasOwn(bundle.assets,photo.originalKey))) throw new Error('An original photo is missing from this backup.');
         if(photo.elevationKey && !['front','right','rear','left'].includes(photo.elevationKey)) throw new Error('Invalid photo elevation.');
@@ -41,7 +61,7 @@ export function validateBackup(bundle) {
     const notes=[...observationsIn(r),...(r.notes.fieldDraft?[r.notes.fieldDraft]:[])];
     for(const note of notes) {
         if(!object(note) || typeof note.section!=='string') throw new Error('An observation is invalid.');
-        for(const key of ['id','location','details','component','condition','severity','unit','updatedAt','photoId']) if(note[key]!=null && typeof note[key]!=='string') throw new Error(`Observation ${key} is invalid.`);
+        for(const key of ['id','location','details','component','condition','severity','unit','updatedAt','photoId','fieldCaptureShot']) if(note[key]!=null && typeof note[key]!=='string') throw new Error(`Observation ${key} is invalid.`);
         if(note.audioKey && (typeof note.audioKey !== 'string' || !Object.hasOwn(bundle.assets, note.audioKey))) throw new Error('A voice recording is missing from this backup.');
         if(note.damageTypes && (!Array.isArray(note.damageTypes) || note.damageTypes.some(s=>typeof s!=='string'))) throw new Error('Damage selections are invalid.');
         if(note.aiReview && (typeof note.aiReview.status!=='string' || typeof note.aiReview.summary!=='string' || !Array.isArray(note.aiReview.checks) || note.aiReview.checks.some(s=>typeof s!=='string'))) throw new Error('Photo review is invalid.');
@@ -107,6 +127,7 @@ export async function restoreBackup(bundle) {
 export function mountBackupControls() {
     const host=document.querySelector('.review-actions') || document.querySelector('.field-header .field-actions');if(!host) return;
     const panel=document.createElement('details');panel.className='field-backup-controls review-manage';
+    panel.id = 'backup';
     panel.innerHTML='<summary>Backup / restore inspection</summary><p>A private backup includes notes, accepted research, original photos, voice recordings and deleted items. Keep it somewhere secure. Older thumbnail-only photos stay thumbnail-only.</p><button type="button" data-backup>Download full backup</button> <button type="button" data-import>Restore backup…</button> <button type="button" data-undo-restore>Return to previous inspection</button><input type="file" accept=".json,application/json" hidden><p role="status"></p>';
     host.after(panel);const status=panel.querySelector('[role=status]'),input=panel.querySelector('input');
     const buttons=[...panel.querySelectorAll('button')];let busy=false;

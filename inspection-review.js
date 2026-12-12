@@ -1,3 +1,38 @@
+// Guided notes point to a photo. Camera captures point back to a note, which
+// can cover multiple photos. Use only explicit links for report evidence.
+function reviewPhotoEvidence(record) {
+    const photos = new Map();
+    const byNote = new Map();
+    for (const [id, photo] of Object.entries(record.photos)) {
+        const reference = { id, anchor: 'review-photo-' + (photos.size + 1), label: photo.guidedLabel || photo.label };
+        photos.set(id, reference);
+        if (!photo.fieldCaptureNoteId || !Object.hasOwn(record.observations, photo.fieldCaptureNoteId)) continue;
+        if (!byNote.has(photo.fieldCaptureNoteId)) byNote.set(photo.fieldCaptureNoteId, []);
+        byNote.get(photo.fieldCaptureNoteId).push(reference);
+    }
+    for (const note of Object.values(record.observations)) {
+        const reference = photos.get(note.photoId);
+        if (!reference || record.photos[note.photoId].fieldCaptureNoteId === note.id) continue;
+        byNote.set(note.id, [reference, ...(byNote.get(note.id) || [])]);
+    }
+    return { photos, byNote };
+}
+
+function appendReviewPhotoLinks(card, references) {
+    if (!references?.length) return;
+    const links = document.createElement('p');
+    links.className = 'review-evidence-links';
+    links.append(references.length === 1 ? 'Photo · ' : 'Photos · ');
+    for (const [index, reference] of references.entries()) {
+        if (index) links.append(' / ');
+        const link = document.createElement('a');
+        link.href = '#' + reference.anchor;
+        link.textContent = reference.label;
+        links.append(link);
+    }
+    card.append(links);
+}
+
 function renderInspectionReview() {
     const record = InspectionStore.get();
     const { escape, narrative, sections } = InspectionField;
@@ -5,11 +40,11 @@ function renderInspectionReview() {
     const photos = Object.entries(record.photos || {});
     const notes = Object.values(record.observations || {});
     const absences = Object.values(record.absences || {});
-    document.getElementById('reviewPhotoLabels').hidden = record.notes?.fieldCapture?.loss !== 'water' ||
+    document.getElementById('reviewPhotoLabels').hidden = !record.notes?.fieldCapture?.loss ||
         !photos.some(([, photo]) => photo.fieldCaptureShot);
     const deleteControl=(kind,id,label)=>`<button type="button" class="review-delete review-manage" data-delete-kind="${kind}" data-delete-id="${escape(id)}" aria-label="Delete ${kind==='photos'?'photo':'observation'}: ${escape(label)}">Delete ${kind==='photos'?'photo':'observation'}</button>`;
     document.getElementById('reviewDate').textContent = new Date(record.updatedAt || record.startedAt).toLocaleString();
-    document.getElementById('reviewCount').textContent = `${photos.length} photos · ${notes.length} inspector observations`;
+    document.getElementById('reviewCount').textContent = `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'} · ${notes.length} ${notes.length === 1 ? 'observation' : 'observations'}`;
     document.getElementById('reviewProperty').textContent = [record.property?.address, record.property?.claim && `Reference: ${record.property.claim}`, record.property?.inspector && `Inspector: ${record.property.inspector}`].filter(Boolean).join(' · ');
     document.getElementById('reviewContent').innerHTML = sections.map(([section]) => {
         const sectionPhotos = photos.filter(([, photo]) => photo.section === section);
@@ -23,9 +58,13 @@ function renderInspectionReview() {
         const sectionAbsences = absences.filter(item => item.section === section);
         const interview = section === 'Interview' ? record.notes.insuredInterview?.damageNotes : '';
         if (!sectionPhotos.length && !sectionNotes.length && !sectionAbsences.length && !interview?.trim()) return '';
-        return `<section class="review-section" data-section="${escape(section)}"><div class="review-heading"><h2>${escape(section)}</h2><a class="review-edit" href="${escape(InspectionField.guidedUrl({ section }))}">Open stage ↗</a></div><p class="muted">Documentation: ${escape(InspectionField.sectionProgress(record, section))}</p>
-            <div class="review-grid">${sectionPhotos.map(([id, photo]) => `<article class="review-photo">${photo.thumbnail ? `<button type="button" class="review-image" data-open-photo="${escape(id)}"><img src="${escape(photo.thumbnail)}" data-photo="${escape(id)}" alt="${escape(photoLabel(photo))}"></button>` : '<p>Photo preview unavailable</p>'}<h3>${escape(photoLabel(photo))}</h3><p>Recorded ${new Date(photo.capturedAt).toLocaleString()}</p><p>${photo.storageStatus === 'failed' ? 'Original save failed' : photo.originalKey ? 'Original stored on this device' : 'Legacy thumbnail only'}</p>${deleteControl('photos',id,photoLabel(photo))}</article>`).join('')}${sectionAbsences.map(item => `<article class="review-absence"><h3>${escape(item.label)}</h3><p>${escape(item.note)}</p></article>`).join('')}</div>
-            ${sectionNotes.map(note => `<article class="review-note"><span class="eyebrow">INSPECTOR OBSERVATION${note.dictated ? ' · DICTATED TEXT INCLUDED' : ''}</span><p>${escape(narrative(note))}</p>${note.audioPending ? '<p class="muted">Voice recording awaiting transcription in Field Capture.</p>' : ''}${note.photoId ? `<small>Linked photo: ${escape(photoLabel(record.photos[note.photoId] || {}) || 'No longer in record')}</small>` : ''}<p class="muted">Updated ${new Date(note.updatedAt).toLocaleString()}</p>${deleteControl('observations',note.id,note.location || note.component || 'Inspection note')}</article>`).join('')}
+        const fieldCapture = record.notes?.fieldCapture?.loss;
+        const heading = fieldCapture && section === 'Miscellaneous' ? 'Field observations' : section;
+        const observation = note => narrative(note.fieldCaptureShot || note.id === 'field-capture-opening'
+            ? { ...note, section: '' } : note);
+        return `<section class="review-section" data-section="${escape(section)}"><div class="review-heading"><h2>${escape(heading)}</h2><a class="review-edit" href="${escape(InspectionField.guidedUrl({ section }))}">Open stage</a></div>${fieldCapture ? '' : `<p class="muted review-manage">Documentation: ${escape(InspectionField.sectionProgress(record, section))}</p>`}
+            <div class="review-grid">${sectionPhotos.map(([id, photo]) => `<article class="review-photo">${photo.thumbnail ? `<button type="button" class="review-image" data-open-photo="${escape(id)}"><img src="${escape(photo.thumbnail)}" data-photo="${escape(id)}" alt="${escape(photoLabel(photo))}"></button>` : '<p>Photo preview unavailable</p>'}<h3>${escape(photoLabel(photo))}</h3><p>Recorded ${new Date(photo.capturedAt).toLocaleString()}</p>${photo.storageStatus === 'failed' ? '<p class="review-missing">Original save failed</p>' : photo.originalKey ? '' : '<p class="review-missing">Thumbnail only</p>'}${deleteControl('photos',id,photoLabel(photo))}</article>`).join('')}${sectionAbsences.map(item => `<article class="review-absence"><h3>${escape(item.label)}</h3><p>${escape(item.note)}</p></article>`).join('')}</div>
+            ${sectionNotes.map(note => `<article class="review-note"><span class="eyebrow">INSPECTOR OBSERVATION${note.dictated ? ' · DICTATED TEXT INCLUDED' : ''}</span><p>${escape(observation(note))}</p>${note.audioPending ? '<p class="muted">Voice recording awaiting transcription in Field Capture.</p>' : ''}${note.photoId ? `<small>Linked photo: ${escape(photoLabel(record.photos[note.photoId] || {}) || 'No longer in record')}</small>` : ''}<p class="muted">Updated ${new Date(note.updatedAt).toLocaleString()}</p>${deleteControl('observations',note.id,note.location || note.component || 'Inspection note')}</article>`).join('')}
             ${sectionNotes.filter(note => note.equipmentResearch).map(note => {
                 const equipment=note.equipmentResearch;
                 return `<article class="review-note"><span class="eyebrow">ACCEPTED EQUIPMENT RESEARCH · ${escape(note.location || '')}</span><p>Label identifiers checked by inspector: ${escape(equipment.manufacturer || 'Brand unspecified')} · Model ${escape(equipment.model)} · Serial ${escape(equipment.serial || 'not recorded')}</p>${equipment.findings.map(finding=>`<p>${escape(finding.text)}</p>${finding.sources.map(source=>{let safe=false;try{const u=new URL(source.url);safe=u.protocol==='https:'&&!u.username&&!u.password;}catch{}return safe?`<p>Source: <a href="${escape(source.url)}" target="_blank" rel="noopener noreferrer">${escape(source.title)}</a> · ${escape(source.url)}</p>`:'';}).join('')}`).join('')}<small>Researched ${escape(equipment.retrievedAt)} · Accepted ${escape(equipment.acceptedAt)}</small></article>`;
@@ -47,6 +86,21 @@ function groupReviewCards(record) {
     const root=document.getElementById('reviewContent'), photoCards=new Map(), noteCards=new Map();
     root.querySelectorAll('[data-delete-kind="photos"]').forEach(button=>photoCards.set(button.dataset.deleteId,button.closest('.review-photo')));
     root.querySelectorAll('[data-delete-kind="observations"]').forEach(button=>noteCards.set(button.dataset.deleteId,button.closest('.review-note')));
+    const evidence = reviewPhotoEvidence(record);
+    for (const [id, card] of photoCards) card.id = evidence.photos.get(id).anchor;
+    // Retain both originals and make clear which view replaced the earlier one.
+    for (const [id, photo] of Object.entries(record.photos)) {
+        const earlier = photoCards.get(photo.fieldCaptureRetakeOf);
+        const replacement = photoCards.get(id);
+        if (!earlier || !replacement || photo.storageStatus !== 'saved') continue;
+        const link = document.createElement('a');
+        link.href = '#' + replacement.id;
+        link.textContent = 'View retake';
+        const status = document.createElement('p');
+        status.className = 'review-evidence-links';
+        status.append('Retaken · ', link);
+        earlier.querySelector('h3').after(status);
+    }
     // Match the rendered section lists before moving them, so each separate
     // AI/research record stays attached to its own observation, not just a title.
     root.querySelectorAll('.review-section').forEach(section=>{
@@ -58,10 +112,12 @@ function groupReviewCards(record) {
         notes.filter(n=>n.accessoryResearch).forEach((note,i)=>{if(accessories[i])noteCards.get(note.id)?.append(accessories[i]);});
         notes.filter(n=>n.aiReview).forEach((note,i)=>{if(reviews[i])noteCards.get(note.id)?.append(reviews[i]);});
     });
+    const linkedPhotos = new Set();
     for(const note of Object.values(record.observations)) {
         const card=noteCards.get(note.id);if(!card)continue;
         for(const phase of ['before','during','after']) {
             for(const id of note.brittleTest?.photos?.[phase] || []) {
+                linkedPhotos.add(id);
                 const line=document.createElement('p');
                 const button=document.createElement('button');button.type='button';button.className='review-delete';
                 button.textContent=`${phase==='before'?'Before':phase==='during'?'During':'After'} test photo${record.photos[id]?'':' — removed'}`;
@@ -71,11 +127,18 @@ function groupReviewCards(record) {
         }
         const edit=document.createElement('button');edit.type='button';edit.className='review-delete review-manage';edit.dataset.editReviewNote=note.id;edit.textContent='Edit note';
         card.querySelector('[data-delete-kind="observations"]').before(edit);
-        const photoCard=photoCards.get(note.photoId);
+        const references = evidence.byNote.get(note.id);
+        for (const reference of references || []) linkedPhotos.add(reference.id);
+        if (references?.length > 1) {
+            if (record.photos[note.photoId]) card.querySelector(':scope > small')?.remove();
+            appendReviewPhotoLinks(card, references);
+            continue;
+        }
+        const photoCard = photoCards.get(references?.[0]?.id);
         if(photoCard){photoCard.append(card);photoCard.classList.add('review-unified');}
     }
     for(const [id,card] of photoCards) {
-        if(!Object.values(record.observations).some(note=>note.photoId===id || Object.values(note.brittleTest?.photos || {}).flat().includes(id))) {
+        if (!linkedPhotos.has(id)) {
             const add=document.createElement('button');add.type='button';add.className='review-delete review-manage';add.dataset.addReviewPhotoNote=id;add.textContent='Add note';card.append(add);
         }
     }
@@ -124,6 +187,43 @@ function groupReviewCards(record) {
             observation.querySelectorAll('small').forEach(label=>{if(label.textContent.startsWith('Linked photo:'))label.textContent='Linked photos: test photos shown above.';});
         }
     }
+    groupCaptureAreas(record, root, photoCards, noteCards);
+}
+
+function groupCaptureAreas(record, root, photoCards, noteCards) {
+    const named = new Map((record.notes.fieldCapture?.namedSections || []).map(item => [item.id, item.label]));
+    for (const section of root.querySelectorAll('.review-section')) {
+        const grid = section.querySelector(':scope > .review-grid');
+        const areas = new Map();
+        function areaFor(shot, label) {
+            if (areas.has(shot)) return areas.get(shot);
+            const area = document.createElement('section');
+            area.className = 'review-area';
+            area.dataset.captureArea = shot;
+            const heading = document.createElement('h3');
+            const [location, detail] = label.split(' · ');
+            if (named.has(shot)) heading.textContent = named.get(shot);
+            else if (shot.startsWith('water-')) heading.textContent = InspectionStore.captureRoomLabel(shot.slice(6).replaceAll('-', ' '));
+            else if (location === 'Roof' && / slope$/i.test(detail)) heading.textContent = location + ' · ' + detail;
+            else heading.textContent = location;
+            const photos = document.createElement('div');
+            photos.className = 'review-grid';
+            area.append(heading, photos);
+            areas.set(shot, { area, photos });
+            return areas.get(shot);
+        }
+        for (const [id, card] of photoCards) {
+            const photo = record.photos[id];
+            if (card.parentElement !== grid || !photo.fieldCaptureShot || ['auto', 'risk'].includes(photo.fieldCaptureShot)) continue;
+            areaFor(photo.fieldCaptureShot, photo.label).photos.append(card);
+        }
+        for (const [id, card] of noteCards) {
+            const note = record.observations[id];
+            if (card.parentElement !== section || !note.fieldCaptureShot || !note.location) continue;
+            areaFor(note.fieldCaptureShot, note.location).area.append(card);
+        }
+        grid.after(...[...areas.values()].map(group => group.area));
+    }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -131,6 +231,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const status=document.createElement('p');status.id='reviewDeleteStatus';status.className='review-manage';status.setAttribute('role','status');status.tabIndex=-1;
     document.querySelector('.review-actions').after(status);
     window.addEventListener('inspection-record-changed', renderInspectionReview);
+    window.addEventListener('storage', renderInspectionReview);
     const dialog = document.getElementById('reviewPhotoDialog');
     document.getElementById('reviewPhotoClose').onclick = () => dialog.close();
     document.getElementById('reviewContent').addEventListener('click', async event => {

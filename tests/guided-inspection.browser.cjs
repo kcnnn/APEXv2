@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { chromium } = require('playwright');
 
 (async () => {
-    const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+    const browser = await chromium.launch({ ...(process.env.APEX_CHROMIUM ? { executablePath: process.env.APEX_CHROMIUM } : { channel: 'chrome' }), headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
     try {
         const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
         const errors = [];
@@ -30,11 +30,11 @@ const { chromium } = require('playwright');
             const { input, instructions, model, store } = route.request().postDataJSON();
             assert.equal(model, 'gpt-4.1');
             assert.equal(store, false);
-            if (instructions.startsWith('Rewrite each property inspection entry')) {
+            if (instructions.includes('first-person voice')) {
                 const source = JSON.parse(input[0].content);
                 const items = source.map(({ id, details }) => ({
                     id, text: details === 'drip edge painted has felt underlayment single layer shingle'
-                        ? 'The drip edge is painted. The roof has felt underlayment and a single layer of shingles.' : details
+                        ? 'I observed painted drip edge, felt underlayment and a single layer of shingles.' : details
                 }));
                 await route.fulfill({ json: { status: 'completed', output: [{ type: 'message', role: 'assistant',
                     content: [{ type: 'output_text', text: JSON.stringify({ items }) }] }] } });
@@ -205,7 +205,7 @@ const { chromium } = require('playwright');
         await locator('CameraPanel').waitFor({ state: 'visible' });
         assert.equal(await locator('CameraTask').innerText(), 'Photograph the downspout with a readable tape measure.');
         await locator('Shutter').click();
-        await locator('Photos').getByText('Front elevation · Downspout · Measurement', { exact: true }).waitFor();
+        await locator('Photos').getByText('Front elevation · Downspout', { exact: true }).waitFor();
         await locator('Done').click();
         await locator('Checks').getByText('Record whether the downspout is painted.').waitFor();
         assert.deepEqual(await locator('Checks').locator('li').allTextContents(), [
@@ -272,11 +272,11 @@ const { chromium } = require('playwright');
         assert.deepEqual(await locator('Checks').locator('li').allTextContents(), ['Photograph the full roof edge.']);
         await page.evaluate(token => InspectionStore.restoreReviewItem(token), gutterDeleteToken);
         await page.goto(new URL('inspection-review.html', page.url()).href);
-        await page.locator('#reviewSummaryBody').getByText('The drip edge is painted. The roof has felt underlayment and a single layer of shingles.').waitFor();
+        await page.locator('#reviewSummaryBody').getByText('I observed painted drip edge, felt underlayment and a single layer of shingles.').waitFor();
         assert.match(await page.locator('#reviewSummaryBody').innerText(), /3 inches/);
         assert.match(await page.locator('#reviewContent').innerText(), /3 inches/);
         assert.match(await page.locator('#reviewContent').innerText(), /Front elevation · 3-inch downspout · Measurement/);
-        assert.equal(await page.getByText('Backup / restore inspection', { exact: true }).count(), 0);
+        assert.equal(await page.locator('#backup').isVisible(), true);
         await page.getByRole('button', { name: 'Text summary / claim notes' }).click();
         assert.equal(await page.locator('#claimNotesResearch').count(), 0);
         const zipReady = page.waitForEvent('download');
@@ -294,7 +294,7 @@ const { chromium } = require('playwright');
         const reportHtml = readFileSync(await report.path(), 'utf8');
         assert.match(reportHtml, /Front elevation · 3-inch downspout · Measurement/);
         assert.match(reportHtml, /data:image/);
-        assert.match(reportHtml, /The drip edge is painted\. The roof has felt underlayment and a single layer of shingles\./);
+        assert.match(reportHtml, /I observed painted drip edge, felt underlayment and a single layer of shingles\./);
         assert.doesNotMatch(reportHtml, /<script\b/);
         await page.evaluate(async png => {
             const data = `data:image/png;base64,${png}`;
@@ -346,7 +346,7 @@ const { chromium } = require('playwright');
         await locator('CameraTask').getByText('Take a close-up of the mechanical damage at the bottom right corner of the door.').waitFor();
         await locator('Done').click();
         await locator('CameraPanel').waitFor({ state: 'hidden' });
-        assert.equal(await damageAction.count(), 0);
+        await damageAction.waitFor({ state: 'visible' });
         await page.reload();
         await damageAction.click();
         await locator('CameraPanel').waitFor({ state: 'visible' });

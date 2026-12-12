@@ -106,8 +106,23 @@ const { chromium } = require('playwright');
         await page.getByRole('heading', { name: 'Roof · Front slope · Shingle · Close-up' }).waitFor();
         await page.getByText(/eight hits per square/, { exact: false }).first().waitFor();
         await page.evaluate(async () => {
-            const { createBackup, restoreBackup } = await import('./inspection-backup.js');
+            const { createBackup, restoreBackup, validateBackup } = await import('./inspection-backup.js');
             const bundle = await createBackup();
+            const before = JSON.stringify(InspectionStore.get());
+            const room = { id: 'daughter', label: 'Bedroom · Daughter', waterRoom: true };
+            const validRooms = structuredClone(bundle);
+            validRooms.record.notes.fieldCapture.namedSections = [room];
+            validateBackup(validRooms);
+            for (const badSections of [{}, [null], [{ id: 'missing-name' }], [{ ...room, label: ' ' }], [room, room]]) {
+                const invalid = structuredClone(bundle);
+                invalid.record.notes.fieldCapture.namedSections = badSections;
+                let rejected = false;
+                try { await restoreBackup(invalid); }
+                catch { rejected = true; }
+                if (!rejected || JSON.stringify(InspectionStore.get()) !== before) {
+                    throw new Error('Invalid capture rooms must be rejected before switching inspections.');
+                }
+            }
             await restoreBackup(bundle);
             const note = Object.values(InspectionStore.get().observations).find(item => item.audioKey);
             const audio = await InspectionStore.readStoredAsset(note.audioKey);

@@ -1,21 +1,41 @@
-document.addEventListener('DOMContentLoaded', () => {
-    const dialog = document.getElementById('workspaceChoice');
-    document.querySelector('.home-primary').addEventListener('click', event => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        const record = InspectionStore.get();
-        const count = Object.keys(record.photos || {}).length;
-        const notes = Object.keys(record.observations || {}).length;
-        document.getElementById('workspaceCurrent').textContent = `${record.property?.address || 'Current inspection'} · ${count} photos · ${notes} observations`;
-        document.getElementById('workspaceError').textContent = '';
-        dialog.showModal();
-        document.getElementById('workspaceContinue').focus();
-    });
-    document.getElementById('workspaceCancel').addEventListener('click', () => dialog.close());
-    document.getElementById('workspaceContinue').addEventListener('click', () => { location.href = 'inspection-capture.html'; });
-    document.getElementById('workspaceNew').addEventListener('click', () => {
-        if (!confirm('Start a new workspace and replace the current inspection record on this browser? This clears its property details, photos and notes from the active record.')) return;
-        try { InspectionStore.startNew(); location.href = 'inspection-capture.html'; }
-        catch { document.getElementById('workspaceError').textContent = 'Unable to start a new workspace. Your current page was kept open; check browser storage and try again.'; }
-    });
-});
+const dialog = document.getElementById('workspaceChoice');
+const startNew = document.getElementById('newInspection');
+const review = document.getElementById('homeReview');
+const capture = document.querySelector('.home-intro .home-primary');
+const title = document.getElementById('homeTitle');
+const description = document.getElementById('homeDescription');
+const initialDescription = description.textContent;
+
+function showCurrentInspection() {
+    const record = InspectionStore.get();
+    const photos = Object.keys(record.photos).length;
+    const notes = Object.keys(record.observations).length;
+    const active = photos || notes || Object.keys(record.absences || {}).length || Object.keys(record.notes || {}).length ||
+        Object.keys(record.property || {}).length || Object.keys(record.deletedItems || {}).length || record.restoreRecoveryKey;
+    startNew.hidden = review.hidden = !active;
+    // The landing illustration must never look like evidence for the active address.
+    document.querySelector('.home-visual').hidden = !!active;
+    title.textContent = active ? record.property?.address || 'Current inspection' : 'Property inspection';
+    capture.textContent = active ? 'Continue inspection' : 'Start inspection';
+    const counts = photos + (photos === 1 ? ' photo' : ' photos') + ' · ' + notes + (notes === 1 ? ' note' : ' notes');
+    description.textContent = active ? counts : initialDescription;
+    document.getElementById('workspaceCurrent').textContent = title.textContent + ' · ' + counts;
+}
+
+showCurrentInspection();
+window.addEventListener('pageshow', showCurrentInspection);
+window.addEventListener('storage', showCurrentInspection);
+startNew.onclick = () => {
+    showCurrentInspection();
+    document.getElementById('workspaceError').textContent = '';
+    dialog.showModal();
+};
+document.getElementById('workspaceCancel').onclick = () => dialog.close();
+document.getElementById('workspaceNew').onclick = () => {
+    try {
+        InspectionStore.startNew();
+        location.href = 'inspection-capture.html';
+    } catch {
+        document.getElementById('workspaceError').textContent = 'Unable to start a new inspection. Check browser storage and try again.';
+    }
+};

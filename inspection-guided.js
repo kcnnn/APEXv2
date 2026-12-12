@@ -37,7 +37,6 @@ let linkedPhotoId = requestedPhoto && InspectionField.guidedStageFor(requestedPh
 if (!linkedNoteId && linkedPhotoId) linkedNoteId = `guided-photo-note:${linkedPhotoId}`;
 let importing = false;
 const stageReviews = new Map();
-const openedPhotoFollowups = new Set();
 const running = new Map();
 let timer;
 let recognition;
@@ -76,9 +75,10 @@ function evidence(stage = current()) {
     ].join('\n');
     const downspoutReferences = stages.filter(other => other.key !== stage.key).flatMap(other => {
         const measurements = record.notes[`guidedReview:${other.key}`]?.downspoutMeasurements || [];
-        return measurements.filter(({ id, revision }) => {
+        return measurements.filter(({ id, revision, sizeInches }) => {
             const photo = record.photos[id];
-            return photo && usable(photo) && (photo.revision || photo.capturedAt) === revision;
+            return photo && usable(photo) && !photo.qualityWarning && sizeInches > 0 &&
+                (photo.revision || photo.capturedAt) === revision;
         }).map(({ summary }) => ({ stage: other.title, summary }));
     });
     // Recheck older measurement labels once in this session when no verified reference has been saved.
@@ -103,7 +103,7 @@ function evidence(stage = current()) {
             }
         }
     }
-    const signature = JSON.stringify([13, record.id, stage.key, photos.map(([id, photo]) => [
+    const signature = JSON.stringify([14, record.id, stage.key, photos.map(([id, photo]) => [
         id, photo.revision || photo.capturedAt, photo.storageStatus
     ]), transcript, downspoutReferences, earlierMeasurementPhotos.map(([id, photo]) => [id, photo.revision || photo.capturedAt]),
         priorGutters, earlierGutterPhotos.map(({ id, photo }) => [id, photo.revision || photo.capturedAt])]);
@@ -114,7 +114,7 @@ function renderPhotos() {
     const { photos } = evidence();
     ui.Photos.replaceChildren(...photos.map(([id, photo], index) => {
         const item = document.createElement('li');
-        const label = photo.guidedLabel;
+        const label = photo.guidedLabel || (photo.fieldCaptureShot && photo.label);
         const figure = document.createElement('figure');
         if (photo.thumbnail) {
             const image = document.createElement('img');
@@ -221,17 +221,13 @@ ui.PhotoViewer.addEventListener('close', () => {
 });
 
 function downspoutMeasurementLabel(stage, sizeInches) {
-    const subject = sizeInches ? `${sizeInches}-inch downspout` : 'Downspout';
-    return `${stage.title} · ${subject} · Measurement`;
+    return `${stage.title} · ${sizeInches}-inch downspout · Measurement`;
 }
 
 
 function pendingFollowups(stage, checks) {
-    return checks.filter(text => !openedPhotoFollowups.has(JSON.stringify([stage.key, text])));
-}
-
-function markPhotoFollowupOpened(task) {
-    if (task) openedPhotoFollowups.add(JSON.stringify([current().key, task.text]));
+    // Opening a request isn't evidence. Hide its duplicate only while framing that shot.
+    return cameraStream && stage === current() ? checks.filter(text => text !== cameraTask?.text) : checks;
 }
 
 function followupItem(text, position = index) {
@@ -344,7 +340,7 @@ async function capture(files, qualityWarning = '') {
                 const label = `${stage.title} · Photo ${number}`;
                 const captureTask = count === 0 ? task?.kind : '';
                 const damageTarget = count === 0 ? task?.damageTarget : undefined;
-                const guidedLabel = captureTask === 'downspoutMeasurement' ? downspoutMeasurementLabel(stage)
+                const guidedLabel = captureTask === 'downspoutMeasurement' ? stage.title + ' · Downspout'
                     : damageTarget ? store.damageCaptureLabel(stage.title, damageTarget) : undefined;
                 const saved = await store.recordPhoto(stage.section, label, prepared.dataUrl, {
                     captureTask, guidedLabel, damageTarget,
@@ -410,9 +406,10 @@ async function inspectPhoto(id, photo, signal) {
             typeof item.needsCloseUp !== 'boolean')) {
         throw new Error('OpenAI returned an incomplete photo assessment.');
     }
-    if (!result.downspoutVisible || !result.downspoutMeasurementVisible ||
+    if (photo.qualityWarning || !result.downspoutVisible || !result.downspoutMeasurementVisible ||
         !Number.isFinite(result.downspoutSizeInches) || result.downspoutSizeInches <= 0) {
         result.downspoutSizeInches = null;
+        result.downspoutMeasurementVisible = false;
     }
     photoReviews.set(key, result);
     return result;
@@ -531,7 +528,8 @@ async function runCheck(snapshot, signal) {
     }
     const downspoutMeasurements = photos.flatMap(([id, photo], index) =>
         assessments[index].downspoutVisible && assessments[index].downspoutMeasurementVisible ? [{
-            id, revision: photo.revision || photo.capturedAt, summary: assessments[index].summary
+            id, revision: photo.revision || photo.capturedAt, summary: assessments[index].summary,
+            sizeInches: assessments[index].downspoutSizeInches
         }] : []);
     const hasMeasurement = downspoutMeasurements.length > 0;
     const hasOtherMeasurement = downspoutReferences.length > 0;
@@ -594,6 +592,10 @@ async function runCheck(snapshot, signal) {
         if (photo.damageTarget) return { id, revision: photo.revision, label: store.damageCaptureLabel(title, photo.damageTarget) };
         if (assessments[index].downspoutVisible && assessments[index].downspoutMeasurementVisible) {
             return { id, revision: photo.revision, label: downspoutMeasurementLabel(snapshot.stage, assessments[index].downspoutSizeInches) };
+        }
+        if ((photo.captureTask === 'downspoutMeasurement' || downspoutTerm.test(subject)) &&
+            (view === 'Measurement' || /\b(?:measurement|inch(?:es)?)\b/i.test(subject))) {
+            return { id, revision: photo.revision, label: title + (assessments[index].downspoutVisible ? ' · Downspout' : ' · Detail') };
         }
         const labelSubject = subject.toLowerCase() === view.toLowerCase() ? '' : subject;
         const includesView = !labelSubject && title.toLowerCase().endsWith(` ${view.toLowerCase()}`);
@@ -706,7 +708,10 @@ async function check() {
         stageReviews.set(snapshot.stage.key, result);
         if (result.labels) {
             try {
-                store.labelGuidedPhotos(snapshot.record.id, result.labels);
+                // A broad workspace stage can include several named field rooms.
+                // Preserve the room-specific labels assigned by field capture.
+                store.labelGuidedPhotos(snapshot.record.id, result.labels.filter(({ id }) =>
+                    !snapshot.record.photos[id]?.fieldCaptureShot));
                 store.note(`guidedReview:${snapshot.stage.key}`, {
                     signature: result.signature, checks: result.checks, downspoutMeasurements: result.downspoutMeasurements,
                     gutterPhotos: result.gutterPhotos
@@ -799,7 +804,6 @@ async function openCamera(task) {
         });
         ui.Preview.srcObject = cameraStream;
         ui.CameraPanel.hidden = false;
-        markPhotoFollowupOpened(task);
         cameraShots = 0;
         ui.CameraQuality.textContent = '';
         ui.CaptureStatus.textContent = '';
@@ -818,7 +822,6 @@ async function openCamera(task) {
 ui.Camera.onclick = () => void openCamera();
 ui.NativeCamera.onclick = () => {
     ui.CameraInput.click();
-    markPhotoFollowupOpened(cameraTask);
     scheduleCheck(0);
 };
 ui.Preview.onloadeddata = controls;

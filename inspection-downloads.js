@@ -1,3 +1,13 @@
+import { mountBackupControls } from './inspection-backup.js?v=2';
+import { photoReviewImage } from './inspection-risk-photo.js?v=4';
+
+mountBackupControls();
+if (location.hash === '#backup') {
+    const panel = document.getElementById('backup');
+    panel.open = true;
+    requestAnimationFrame(() => panel.scrollIntoView());
+}
+
 const encoder = new TextEncoder();
 const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
     for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
@@ -90,6 +100,39 @@ function download(blob, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+// A gallery thumbnail can obscure a scale or meter reading. Read one saved
+// original at a time and cap the extra HTML size on memory-constrained phones.
+async function embedMeasurementPhotos(content, record) {
+    let remaining = 16 * 1024 * 1024;
+    const snapshot = { getPhoto: id => InspectionStore.readStoredAsset(record.photos[id].originalKey) };
+    for (const image of content.querySelectorAll('img[data-photo]')) {
+        const id = image.dataset.photo;
+        const photo = record.photos[id];
+        if (!photo?.originalKey) continue;
+        const label = photo.guidedLabel || photo.label;
+        const check = record.notes['fieldPhotoReview:' + photo.revision];
+        const confirmation = record.notes['waterEvidenceConfirmed:' + photo.revision];
+        const measurement = /\b(?:measurements?|tape measure|moisture meter|meter reading)\b/i.test(label) ||
+            ['moisture', 'baseboard', 'casing'].some(key =>
+                check?.waterEvidence?.includes(key) || confirmation?.keys?.includes(key));
+        if (!measurement) continue;
+        if (remaining > 0) {
+            try {
+                const source = await photoReviewImage(snapshot, { id }, 1600);
+                if (source?.startsWith('data:image/jpeg;base64,') && source.length <= remaining) {
+                    image.src = source;
+                    remaining -= source.length;
+                    continue;
+                }
+            } catch { /* Keep the visible preview if the original cannot be read. */ }
+        }
+        const note = document.createElement('p');
+        note.className = 'review-missing';
+        note.textContent = 'Thumbnail only. Check the original before using this reading.';
+        image.closest('.review-photo').append(note);
+    }
+}
+
 async function createReport() {
     const report = document.implementation.createHTMLDocument('APEX inspection report');
     const viewport = report.createElement('meta');
@@ -97,17 +140,20 @@ async function createReport() {
     viewport.content = 'width=device-width, initial-scale=1';
     report.head.append(viewport);
     const style = report.createElement('style');
-    const styles = await Promise.all(['inspection-review.css', 'inspection-field.css'].map(async filename => {
+    const styles = await Promise.all(['apex-ui.css', 'inspection-field.css', 'inspection-review.css'].map(async filename => {
         const response = await fetch(filename);
         if (!response.ok) throw new Error('Report styles could not load. Try again.');
         return response.text();
     }));
     style.textContent = styles.join('\n');
     report.head.append(style);
+    const record = InspectionStore.get();
     const content = document.querySelector('.review-shell').cloneNode(true);
-    content.querySelectorAll('.review-manage, .review-actions, .review-edit').forEach(element => element.remove());
+    content.querySelectorAll('.review-manage, .review-actions, .review-edit, .claim-notes-panel').forEach(element => element.remove());
+    if (!content.querySelector('#estimateRows .estimate-line')) content.querySelector('#reviewEstimate')?.remove();
     for (const button of content.querySelectorAll('.review-image')) button.replaceWith(...button.childNodes);
     content.querySelectorAll('button, [role="status"]').forEach(element => element.remove());
+    await embedMeasurementPhotos(content, record);
     report.body.append(content);
     return new Blob(['<!doctype html>\n', report.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
 }

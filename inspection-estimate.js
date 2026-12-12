@@ -89,6 +89,7 @@ function render() {
     const record = store.get();
     const observations = record.observations || {};
     const lines = estimateLines(record);
+    const evidence = reviewPhotoEvidence(record);
     empty.hidden = lines.size > 0;
 
     const selectedNote = field('noteId').value;
@@ -106,17 +107,16 @@ function render() {
         title.textContent = (line.code || 'Code to confirm') + ' · ' + line.description;
         card.append(title);
         const note = observations[line.noteId];
-        const photo = note && record.photos?.[note.photoId];
         for (const text of [
             line.quantity ? line.quantity + ' ' + line.unit : 'Quantity to confirm',
             line.location,
-            note?.details ? 'Observation: ' + note.details : '',
-            photo ? 'Photo: ' + (photo.guidedLabel || photo.label) : ''
+            note?.details ? 'Observation: ' + note.details : ''
         ].filter(Boolean)) {
             const paragraph = document.createElement('p');
             paragraph.textContent = text;
             card.append(paragraph);
         }
+        appendReviewPhotoLinks(card, evidence.byNote.get(line.noteId));
         const edit = document.createElement('button');
         edit.type = 'button';
         edit.className = 'review-manage';

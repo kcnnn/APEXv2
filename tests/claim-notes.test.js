@@ -14,6 +14,25 @@ test('photos without observations do not become negative damage findings', () =>
     assert.match(text,/No inspector findings have been saved/); assert.doesNotMatch(text,/No damage detected|No visible damage/);
     assert.match(text,/Photos not recorded: Gutter Measurement/);
 });
+test('bathroom field notes exclude unrelated sections and guided photo targets in both exports', () => {
+    const record = {
+        observations: { sink: { section: 'Miscellaneous', location: 'Bathroom', details: 'Wet baseboard by the vanity.' } },
+        notes: { fieldCapture: { loss: 'water' }, insuredInterview: { damageNotes: 'The leak started yesterday.' } }
+    };
+    const stages = [...sections, ['Miscellaneous', '', []], ['Roof overview', '', ['Rear Overview']]];
+    for (const format of ['concise', 'detailed']) {
+        const text = build(record, stages, note => note.details, { format });
+        assert.match(text, /Wet baseboard by the vanity/);
+        assert.match(text, /The leak started yesterday/);
+        assert.doesNotMatch(text, /roof|elevation|gutter|documentation gaps|photos not recorded/i);
+    }
+    record.photos = { edge: { section: 'Roof edge', fieldCaptureShot: 'roof', label: 'Roof · Edge' } };
+    record.absences = { guard: { section: 'Accessories', label: 'Gutter guard', note: 'Absent' } };
+    const updated = build(record, stages, note => note.details, { format: 'detailed' });
+    assert.match(updated, /ROOF EDGE/);
+    assert.match(updated, /Gutter guard: Absent/);
+    assert.doesNotMatch(updated, /Gutter Measurement|ROOF OVERVIEW/);
+});
 test('concise notes group findings and separate reported, uninspected, research and AI sources', () => {
     const record={observations:{
         rear:{section:'Elevations',location:'Rear',condition:'Suspected damage',details:'Possible impact.'},

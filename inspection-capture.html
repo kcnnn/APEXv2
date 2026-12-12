@@ -4,26 +4,28 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=20">
+    <link rel="stylesheet" href="apex-ui.css">
+    <link rel="stylesheet" href="inspection-capture.css?v=21">
 </head>
 <body>
     <main>
-        <header>
-            <a href="index.html" class="brand">APEX<span>.</span></a>
-            <a href="inspection-workspace.html">Detailed workspace</a>
+        <header class="app-bar">
+            <a href="index.html" class="brand" aria-label="APEX home">APEX</a>
+            <a class="icon grid-icon" href="inspection-workspace.html">Detailed workspace</a>
         </header>
         <div id="appUpdate" role="status" hidden>
             <span id="appUpdateStatus">APEX update ready.</span>
             <button id="reloadApp" type="button">Reload app</button>
         </div>
         <section id="setup">
-            <h1>Start field capture</h1>
+            <div class="waveform" aria-hidden="true"></div>
+            <h1>Describe the loss</h1>
             <p id="claimAddress"></p>
-            <p>Say why you’re here and what kind of loss was reported.</p>
-            <p class="example">“I’m here to inspect reported hail damage to the roof.”</p>
+            <p class="opening-prompt">Say what was reported and where you’re inspecting.</p>
+            <p class="example">“I’m checking a supply line leak in the hall bathroom.”</p>
             <div class="opening-actions">
-                <button id="openingVoice" class="primary" type="button">Start dictation</button>
-                <button id="typeOpeningNote" type="button" aria-controls="openingFallback" aria-expanded="false">Type opening note</button>
+                <button id="openingVoice" class="primary icon mic-icon" type="button">Start dictation</button>
+                <button id="typeOpeningNote" class="icon edit-icon" type="button" aria-controls="openingFallback" aria-expanded="false">Type opening note</button>
             </div>
             <p id="openingStatus" role="status"></p>
             <p id="openingTranscript"></p>
@@ -38,7 +40,7 @@
             <div class="capture-heading capture-toolbar">
                 <strong id="progressText" aria-live="polite"></strong>
                 <div class="section-controls">
-                    <button id="newCaptureSection" type="button">New section</button>
+                    <button id="newCaptureSection" class="icon plus-icon" type="button">New section</button>
                     <button id="reviewButton" type="button">Review</button>
                 </div>
             </div>
@@ -50,14 +52,14 @@
                     </div>
                     <div class="camera-actions">
                         <strong id="cameraTarget"></strong>
-                        <button id="openCamera" class="primary" type="button">Open camera</button>
+                        <button id="openCamera" class="primary icon camera-icon" type="button">Open camera</button>
                         <div id="shutterActions" class="shutter-actions" hidden>
-                            <button id="shutter" class="shutter" type="button" disabled>Take photo</button>
-                            <button id="closeCamera" type="button">Close camera</button>
+                            <button id="shutter" class="shutter" type="button" disabled><span class="screen-reader-only">Take photo</span></button>
+                            <button id="closeCamera" type="button"><span class="screen-reader-only">Close camera</span></button>
                         </div>
                         <div class="capture-controls">
-                            <button id="voice" type="button">Start voice note</button>
-                            <button id="addPhoto" type="button">Add photo</button>
+                            <button id="voice" class="icon mic-icon" type="button">Start voice note</button>
+                            <button id="addPhoto" class="icon image-icon" type="button">Add photo</button>
                             <button id="deviceCamera" type="button" hidden>Device camera</button>
                         </div>
                     </div>
@@ -67,7 +69,7 @@
                 <a id="voiceSetup" hidden></a>
             </div>
             <div class="note-entry">
-                <button id="typeVoiceNote" type="button" aria-controls="voiceFallback" aria-expanded="false">Type a note</button>
+                <button id="typeVoiceNote" class="icon edit-icon" type="button" aria-controls="voiceFallback" aria-expanded="false">Type a note</button>
                 <form id="voiceFallback" hidden>
                     <label for="voiceText">Field note</label>
                     <textarea id="voiceText" rows="3" required aria-describedby="voiceTextHint"></textarea>
@@ -113,14 +115,6 @@
                 <h1>Field review</h1>
                 <button id="backButton" type="button">Back to capture</button>
             </div>
-            <section class="review-photos" aria-labelledby="reviewPhotosTitle">
-                <h2 id="reviewPhotosTitle">Photos</h2>
-                <div id="reviewThumbnails"></div>
-            </section>
-            <section id="reviewNotes" hidden aria-labelledby="reviewNotesTitle">
-                <h2 id="reviewNotesTitle">Saved notes</h2>
-                <div id="reviewNoteList"></div>
-            </section>
             <section id="reviewAttention" hidden aria-labelledby="reviewAttentionTitle">
                 <h2 id="reviewAttentionTitle">Needs attention</h2>
                 <ul id="exceptions" hidden></ul>
@@ -132,11 +126,21 @@
                     <button id="reviewAssignRoomButton" type="submit" disabled>Assign photos</button>
                 </form>
                 <p id="reviewStatus" role="status"></p>
+                <button id="retryReview" type="button" hidden>Retry photo checks</button>
+                <a id="setupReview" href="api-setup.html?return=inspection-capture.html" hidden>Set up photo checks</a>
             </section>
-            <a class="review-report-link" href="inspection-review.html">Open inspection record</a>
+            <section class="review-photos" aria-labelledby="reviewPhotosTitle">
+                <h2 id="reviewPhotosTitle" class="screen-reader-only">Photos</h2>
+                <div id="reviewThumbnails"></div>
+            </section>
+            <section id="reviewNotes" hidden aria-labelledby="reviewNotesTitle">
+                <h2 id="reviewNotesTitle">Saved notes</h2>
+                <div id="reviewNoteList"></div>
+            </section>
+            <a class="review-report-link icon record-icon" href="inspection-review.html">Open inspection record</a>
         </section>
         <details id="settings">
-            <summary>Background review settings</summary>
+            <summary class="icon settings-icon">Background review settings</summary>
             <p>With an OpenAI key configured, APEX automatically checks field photos and transcribes queued voice recordings when online.</p>
             <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
             <p id="offlineStatus" role="status"></p>
@@ -164,6 +168,13 @@
             <p id="reviewPhotoStatus" role="status"></p>
             <label for="reviewPhotoLocation">Photo location</label>
             <select id="reviewPhotoLocation"></select>
+            <form id="detailForm">
+                <label for="photoDetail">Photo detail</label>
+                <div class="detail-row">
+                    <input id="photoDetail" placeholder="e.g. Window · Close-up" maxlength="120" autocomplete="off" required>
+                    <button type="submit" class="primary" disabled>Save label</button>
+                </div>
+            </form>
             <form id="confirmWaterEvidence" hidden>
                 <label for="waterEvidenceChoice">Confirm what is readable in this photo</label>
                 <select id="waterEvidenceChoice"><option value="">Choose evidence</option></select>
@@ -171,8 +182,8 @@
             </form>
         </dialog>
     </main>
-    <script src="inspection-store.js?v=14"></script>
+    <script src="inspection-store.js?v=15"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=43"></script>
+    <script type="module" src="inspection-capture.js?v=44"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

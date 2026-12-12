@@ -11,9 +11,10 @@ function reportObservations(record) {
         (sections.get(a.section) ?? 99) - (sections.get(b.section) ?? 99));
     const entries = [];
     for (const note of notes) {
-        const area = note.elevationKey ? `${note.elevationKey[0].toUpperCase()}${note.elevationKey.slice(1)} elevation`
-            : note.section || 'Other observations';
         const location = note.location?.trim();
+        const area = note.elevationKey ? `${note.elevationKey[0].toUpperCase()}${note.elevationKey.slice(1)} elevation`
+            : note.id === 'field-capture-opening' ? 'Inspection opening'
+            : note.fieldCaptureShot && location ? location : note.section || 'Other observations';
         const details = note.details?.trim();
         const condition = note.condition?.trim();
         const component = note.component?.trim();
@@ -84,6 +85,14 @@ function renderSummary(entries, sentences = entries.map(sourceSentence)) {
     if (!entries.length) summaryBody.textContent = 'No observations have been recorded.';
 }
 
+// Keep the inspector's own words for quantities, negatives and qualified findings.
+// A fluent first-person rewrite can still reverse a finding or change a unit.
+function useSourceWording(entry, proposed) {
+    const sensitive = /\d|\b(?:no|not|none|never|without|cannot|negative|absent|undamaged|unaffected|suspected|possible|possibly|may|might|uncertain|unable|unconfirmed|inconclusive|inches|feet|percent)\b|n['’]t\b/i;
+    return entry.measurement || entry.testOutcome || entry.condition ||
+        sensitive.test(entry.details || '') || sensitive.test(proposed);
+}
+
 async function polishSummary(entries, signal) {
     const response = await sendOpenAIRequest({
         apiKey: getAPIKey(), signal,
@@ -107,7 +116,8 @@ async function polishSummary(entries, signal) {
         const text = sentences.get(id);
         const insured = entry.source === 'Reported by the insured';
         const correctVoice = insured ? /\bthe insured\b/i.test(text) : /\b(?:I|[Mm]y)\b/.test(text);
-        return correctVoice && !/\b(?:the|an?) (?:inspector|adjuster)\b/i.test(text) ? text : sourceSentence(entry);
+        return correctVoice && !useSourceWording(entry, text) && !/\b(?:the|an?) (?:inspector|adjuster)\b/i.test(text)
+            ? text : sourceSentence(entry);
     });
 }
 
@@ -117,7 +127,7 @@ function refreshReportSummary() {
     roofForm.textContent = gableAssumption(record);
     roofForm.hidden = !roofForm.textContent;
     const entries = reportObservations(record);
-    const signature = JSON.stringify(['first-person', record.id, entries]);
+    const signature = JSON.stringify(['first-person-v2', record.id, entries]);
     if (activeSummary?.signature === signature) return activeSummary.promise;
     activeSummary?.controller.abort();
     const controller = new AbortController();

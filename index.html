@@ -1,71 +1,53 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>APEX — Property inspections</title>
-    <link rel="stylesheet" href="home.css">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Property inspections | APEX</title>
+    <link rel="stylesheet" href="apex-ui.css">
+    <link rel="stylesheet" href="home.css?v=2">
 </head>
 <body>
     <div class="home-shell">
-        <header class="home-header">
-            <a class="home-brand" href="index.html" aria-label="APEX home">APEX<span class="brand-dot"></span></a>
-            <span class="home-header-label">PROPERTY INSPECTIONS</span>
+        <header class="app-bar">
+            <a href="index.html" aria-label="APEX home" class="brand">APEX</a>
+            <nav class="app-links" aria-label="Inspection tools">
+                <a class="icon grid-icon" href="inspection-workspace.html">Detailed workspace</a>
+                <a class="icon settings-icon" aria-label="AI settings" title="AI settings" href="api-setup.html?return=inspection-capture.html"></a>
+            </nav>
         </header>
-        
         <main>
-            <section class="home-hero" aria-labelledby="home-title">
-                <div class="home-intro">
-                    <p class="home-eyebrow"><span></span> BUILT FOR THE FIELD</p>
-                    <h1 id="home-title">Every detail.<br>One clear <em>picture.</em></h1>
-                    <p class="home-description">A simpler way to document a property. Capture photos, record what you see, and bring it all together—at your own pace.</p>
-                    <div class="home-actions">
-                        <a class="home-action home-primary" href="inspection-capture.html">Open capture <span aria-hidden="true">→</span></a>
-                        <a class="home-action home-secondary" href="inspection-capture.html?review=1">Review inspection <span aria-hidden="true">↗</span></a>
-                    </div>
-                    <p class="home-caption">Start anywhere. Pick up where you left off.</p>
+            <div class="home-intro">
+                <h1 id="homeTitle">Property inspection</h1>
+                <p id="homeDescription">Take photos and describe what you see. Apex organizes the photos and notes by area for your report.</p>
+                <div class="home-actions">
+                    <a class="home-action home-primary icon camera-icon" href="inspection-capture.html">Start inspection</a>
+                    <a id="homeReview" class="home-action home-secondary icon record-icon" href="inspection-capture.html?review=1" hidden>Review inspection</a>
+                    <button id="newInspection" class="icon plus-icon" type="button" hidden>New inspection</button>
                 </div>
-                <div class="home-visual" aria-hidden="true">
-                    <div class="visual-top"><span>THE PROPERTY RECORD</span><span class="visual-mark">A /</span></div>
-                    <svg class="house-drawing" viewBox="0 0 400 300" fill="none">
-                        <path d="M53 135 179 57 347 111 224 193Z" fill="#e9e7e3" stroke="#292c30" stroke-width="2" stroke-linejoin="round"/>
-                        <path d="m53 135 171 58v91L53 224Z" fill="#fafaf8" stroke="#292c30" stroke-width="2" stroke-linejoin="round"/>
-                        <path d="m224 193 123-82v92l-123 81Z" fill="#eeede9" stroke="#292c30" stroke-width="2" stroke-linejoin="round"/>
-                        <path d="m179 57 45 136M84 116l171 58M117 96l169 58M149 76l168 58" stroke="#9d9f9f" stroke-width="1.2"/>
-                        <path d="m83 167 39 13v39l-39-14Zm66 23 36 12v69l-36-13Z" fill="#e4e4df" stroke="#292c30" stroke-width="1.6"/>
-                        <path d="m250 199 29-19v34l-29 19Zm48-33 27-18v34l-27 18Z" fill="#fafaf8" stroke="#292c30" stroke-width="1.6"/>
-                        <path d="m67 253 136 47M356 228l-105 68" stroke="#c9c9c3" stroke-dasharray="4 6"/>
-                        <circle cx="220" cy="132" r="20" fill="#fff" stroke="#d51a23" stroke-width="1.5"/>
-                        <path d="m212 132 5 5 11-11" stroke="#d51a23" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                    <div class="visual-note"><span class="visual-note-icon">↗</span><div><strong>A place for every observation</strong><span>Photos · Field notes · Property details</span></div></div>
-                </div>
-            </section>
-            <section class="home-features" aria-label="Inspection tools">
-                <article><span class="feature-number">01 / CAPTURE</span><h2>See the whole story.</h2><p>Keep property photos organized, from the first elevation to the final detail.</p></article>
-                <article><span class="feature-number">02 / DOCUMENT</span><h2>Say it. Save it.</h2><p>Type or dictate your observations, with consistent damage selections.</p></article>
-                <article><span class="feature-number">03 / REVIEW</span><h2>Bring it together.</h2><p>Review your photos and notes in one organized, printable property record.</p></article>
-            </section>
+            </div>
+            <div class="home-visual" aria-hidden="true">
+                <img src="inspection-house.webp" alt="" width="1536" height="1024" fetchpriority="high">
+                <div class="frame"></div>
+            </div>
         </main>
-        
-        <footer class="home-footer">
-            <span>APEX / FIELD DOCUMENTATION</span><span>More clarity. Less backtracking.</span>
+        <footer>
+            <span id="offlineStatus" role="status"></span>
+            <a href="inspection-review.html#backup">Backup / restore</a>
         </footer>
     </div>
-    
-    <dialog id="workspaceChoice" aria-labelledby="workspaceChoiceTitle" class="home-dialog">
-        <button type="button" id="workspaceCancel" class="home-dialog-close" aria-label="Close">×</button>
-        <p class="home-eyebrow">YOUR INSPECTION</p>
-        <h2 id="workspaceChoiceTitle">Pick up or start fresh?</h2>
+    <dialog id="workspaceChoice" aria-labelledby="workspaceChoiceTitle">
+        <h2 id="workspaceChoiceTitle">Start a new inspection?</h2>
         <p id="workspaceCurrent"></p>
-        <div class="home-dialog-actions">
-            <button type="button" id="workspaceContinue" class="home-action home-primary">Continue current workspace <span aria-hidden="true">→</span></button>
-            <button type="button" id="workspaceNew" class="home-action home-secondary">Start a new workspace <span aria-hidden="true">+</span></button>
+        <p>Starting a new inspection replaces the current record on this device. <a href="inspection-review.html#backup">Back up the current inspection</a> to keep a copy.</p>
+        <div class="home-actions">
+            <button type="button" id="workspaceCancel" class="home-action home-secondary" autofocus>Cancel</button>
+            <button type="button" id="workspaceNew" class="home-action home-primary">Replace inspection</button>
         </div>
-        <p class="home-dialog-warning">Starting a new workspace replaces the current inspection on this browser. <a href="inspection-review.html">Review or print your current record</a> first if you need to keep it. Your API settings will stay unchanged.</p>
         <p id="workspaceError" role="alert"></p>
     </dialog>
-    <script src="inspection-store.js?v=8"></script>
-    <script src="home.js?v=2"></script>
-<script type="module" src="apex-offline-register.js"></script></body>
+    <script src="inspection-store.js?v=15"></script>
+    <script src="home.js?v=3"></script>
+    <script type="module" src="apex-offline-register.js"></script>
+</body>
 </html>

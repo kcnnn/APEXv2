@@ -67,7 +67,8 @@ function normalizeWaterTrimLabel(label, photo, notes, namedRoom) {
     const kind = match[1].toLowerCase() === 'baseboard' ? 'baseboard' : 'casing';
     const check = notes?.['fieldPhotoReview:' + photo.revision];
     const confirmed = notes?.['waterEvidenceConfirmed:' + photo.revision];
-    if ((check?.subjectId === photo.fieldCaptureShot && check.waterVerifiedTrim?.includes(kind)) ||
+    if ((check?.subjectId === photo.fieldCaptureShot && !photo.qualityWarning && !check.failed &&
+        !check.issue && check.waterVerifiedTrim?.includes(kind)) ||
         (confirmed?.room === photo.fieldCaptureShot && confirmed.keys?.includes(kind))) {
         return label.replace(match[0], ' · ' + match[1] + ' measurement');
     }
@@ -272,6 +273,18 @@ window.InspectionStore = {
         photo.guidedLabelEdited = true;
         writeInspectionRecord(record);
     },
+    confirmPhotoEvidence(recordId, id, key, label) {
+        const record = readInspectionRecord();
+        const photo = record.photos[id];
+        if (record.id !== recordId || !photo) throw new Error('This photo is no longer available.');
+        const confirmation = 'waterEvidenceConfirmed:' + photo.revision;
+        const prior = record.notes[confirmation];
+        const keys = prior?.room === photo.fieldCaptureShot ? prior.keys : [];
+        record.notes[confirmation] = { room: photo.fieldCaptureShot, keys: [...new Set([...keys, key])] };
+        if (!photo.guidedLabelEdited || keys.length) photo.guidedLabel = label;
+        photo.guidedLabelEdited = true;
+        writeInspectionRecord(record);
+    },
     labelGuidedPhotos(recordId, labels) {
         const record = readInspectionRecord();
         if (record.id !== recordId) return;
@@ -286,13 +299,30 @@ window.InspectionStore = {
         }
         if (changed) writeInspectionRecord(record);
     },
-    moveFieldPhoto(recordId, id, target, { keepNarration = false } = {}) {
+    moveFieldPhoto(recordId, id, target, { keepNarration = false, correctedLocation } = {}) {
         const record = readInspectionRecord();
         const photo = record.photos[id];
         if (record.id !== recordId || !photo?.fieldCaptureShot) throw new Error('This photo is no longer available.');
+        if (correctedLocation) {
+            photo.fieldLocationEdited = true;
+            const note = record.observations[photo.fieldCaptureNoteId];
+            // A shared note still describes its original set of photos.
+            if (note && note.fieldCaptureShot === photo.fieldCaptureShot &&
+                !Object.values(record.photos).some(other => other !== photo && other.fieldCaptureNoteId === note.id)) {
+                Object.assign(note, {
+                    fieldCaptureShot: target.fieldCaptureShot, section: target.section,
+                    elevationKey: target.elevationKey, location: correctedLocation
+                });
+            }
+            const confirmed = record.notes['waterEvidenceConfirmed:' + photo.revision];
+            if (confirmed?.room === photo.fieldCaptureShot) confirmed.room = target.fieldCaptureShot;
+        }
         Object.assign(photo, target);
-        delete photo.guidedLabel;
-        delete photo.guidedLabelEdited;
+        if (correctedLocation && photo.guidedLabelEdited) photo.guidedLabel = target.label;
+        else {
+            delete photo.guidedLabel;
+            delete photo.guidedLabelEdited;
+        }
         if (!keepNarration) {
             delete photo.fieldCaptureBatch;
             delete photo.fieldCaptureNoteId;
@@ -355,6 +385,10 @@ window.InspectionStore = {
                 if (photo.fieldCaptureBatch !== value.fieldCaptureBatch ||
                     (photo.fieldCaptureShot !== 'auto' && photo.fieldCaptureNoteId !== id &&
                         !(fieldPhotoLocation.fieldCaptureNarrated && !photo.fieldCaptureNoteId))) continue;
+                if (photo.fieldLocationEdited) {
+                    photo.fieldCaptureNoteId = id;
+                    continue;
+                }
                 if (photo.fieldCaptureShot !== fieldPhotoLocation.fieldCaptureShot) {
                     delete photo.guidedLabel;
                     delete photo.guidedLabelEdited;

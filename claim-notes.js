@@ -46,7 +46,24 @@ function buildDetailedClaimNotes(record, sections, narrative) {
     return lines.join('\n');
 }
 
+function usesFieldCapture(record) {
+    return Boolean(record.notes?.fieldCapture?.loss) ||
+        Object.values(record.photos || {}).some(photo => photo.fieldCaptureShot) ||
+        Object.values(record.observations || {}).some(note => note.fieldCaptureShot);
+}
+
 function buildClaimNotes(record, sections, narrative, options = {}) {
+    if (usesFieldCapture(record)) {
+        // Field inspections use evidence-specific follow-ups. The fixed guided
+        // checklist would mark unrelated rooms, elevations and slopes missing.
+        const included = new Set();
+        for (const items of [record.photos, record.observations, record.absences]) {
+            for (const item of Object.values(items || {})) included.add(item.section);
+        }
+        if (record.notes?.insuredInterview?.damageNotes?.trim()) included.add('Interview');
+        sections = sections.filter(([section]) => included.has(section))
+            .map(([section, url]) => [section, url, []]);
+    }
     if(options.format !== 'concise') {
         const filtered={...record,observations:Object.fromEntries(Object.entries(record.observations || {}).map(([id,n])=>[id,{...n,aiReview:options.ai===false?null:n.aiReview,equipmentResearch:options.research===false?null:n.equipmentResearch,accessoryResearch:options.research===false?null:n.accessoryResearch}]))};
         return buildDetailedClaimNotes(filtered,options.gaps===false?sections.map(s=>[s[0],s[1],[]]):sections,narrative);
@@ -109,7 +126,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const actions = document.querySelector('.review-actions');
     const open = document.createElement('button'); open.id = 'claimNotesOpen'; open.type = 'button'; open.textContent = 'Text summary / claim notes'; actions.prepend(open);
     const panel = document.createElement('section'); panel.id = 'claimNotesPanel'; panel.className = 'claim-notes-panel'; panel.hidden = true;
-    panel.innerHTML = `<h2>Claim notes · ready to paste</h2><p>A concise summary by elevation and roof location. Reported information and uninspected areas stay separate from inspector findings. Edit the wording without changing your original observations.</p><div class="claim-note-options"><label for="claimNotesFormat">Format<select id="claimNotesFormat"><option value="concise">Concise claim narrative</option><option value="detailed">Detailed inspection record</option></select></label><label><input type="checkbox" id="claimNotesAI"> Include separate AI photo reviews</label><label><input type="checkbox" id="claimNotesGaps" checked> Include documentation gaps</label></div><p id="claimNotesStale" class="review-missing" hidden></p><label for="claimNotesText">Editable claim note</label><textarea id="claimNotesText" rows="18" spellcheck="true"></textarea><p id="claimNotesCount" class="muted"></p><div class="review-actions"><button type="button" id="claimNotesCopy">Copy text</button><button type="button" id="claimNotesDownload">Download .txt</button><button type="button" id="claimNotesSave">Save edited note</button><button type="button" id="claimNotesRefresh">Refresh from record</button></div><p id="claimNotesStatus" role="status"></p>`;
+    panel.innerHTML = `<h2>Claim notes · ready to paste</h2><p>Review the findings by inspection area. The summary identifies information reported by the insured. Your edits keep the original observations intact.</p><div class="claim-note-options"><label for="claimNotesFormat">Format<select id="claimNotesFormat"><option value="concise">Concise claim narrative</option><option value="detailed">Detailed inspection record</option></select></label><label><input type="checkbox" id="claimNotesAI"> Include separate AI photo reviews</label><label><input type="checkbox" id="claimNotesGaps" checked> Include documentation gaps</label></div><p id="claimNotesStale" class="review-missing" hidden></p><label for="claimNotesText">Editable claim note</label><textarea id="claimNotesText" rows="18" spellcheck="true"></textarea><p id="claimNotesCount" class="muted"></p><div class="review-actions"><button type="button" id="claimNotesCopy">Copy text</button><button type="button" id="claimNotesDownload">Download .txt</button><button type="button" id="claimNotesSave">Save edited note</button><button type="button" id="claimNotesRefresh">Refresh from record</button></div><p id="claimNotesStatus" role="status"></p>`;
     document.getElementById('reviewContent').before(panel);
     const text = document.getElementById('claimNotesText');
     const status = document.getElementById('claimNotesStatus');
@@ -123,13 +140,30 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const checkStale=()=>{const changed=source!==fingerprint(InspectionStore.get());byId('claimNotesStale').hidden=!changed;byId('claimNotesStale').textContent=changed?'The inspection has changed since this note was prepared. Your edits are kept; refresh from the record to incorporate the changes.':'';return changed;};
     const refresh = () => {
         const record=InspectionStore.get();openedId=record.id;source=fingerprint(record);previousOptions=getOptions();
+        byId('claimNotesGaps').closest('label').hidden = usesFieldCapture(record);
         generated = buildClaimNotes(record, InspectionField.sections, InspectionField.narrative,previousOptions);
         text.value = generated; dirty = false;
         count();checkStale();status.textContent = 'Prepared from the saved record. Review the wording before copying.';
     };
     open.addEventListener('click', () => { if (panel.hidden) {
         const record=InspectionStore.get(),saved=record.notes?.claimNoteEditor;
-        if(saved?.version===1 && typeof saved.text==='string') {openedId=record.id;generated=saved.generated || '';source=saved.source;setOptions(saved.options || {});previousOptions=getOptions();text.value=saved.text;dirty=text.value!==generated;count();checkStale();status.textContent='Your saved claim-note edits have been restored.';} else refresh();
+        if (saved?.version === 1 && typeof saved.text === 'string') {
+            setOptions(saved.options || {});
+            if (usesFieldCapture(record) && saved.text === saved.generated) {
+                refresh();
+            } else {
+                byId('claimNotesGaps').closest('label').hidden = usesFieldCapture(record);
+                openedId = record.id;
+                generated = saved.generated || '';
+                source = saved.source;
+                previousOptions = getOptions();
+                text.value = saved.text;
+                dirty = text.value !== generated;
+                count();
+                checkStale();
+                status.textContent = 'Your saved claim-note edits have been restored.';
+            }
+        } else refresh();
     } panel.hidden = false; panel.scrollIntoView({behavior:'smooth',block:'start'}); });
     text.addEventListener('input', () => { dirty = text.value !== generated; count();status.textContent = 'Summary edited. Save edited note to keep your wording on this device, or copy/download it.'; });
     byId('claimNotesSave').onclick=()=>{
