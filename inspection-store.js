@@ -448,7 +448,8 @@ window.InspectionStore = {
         if (!item) throw new Error('This item is no longer in the record.');
         record.deletedItems ||= {};
         const token=inspectionId();
-        record.deletedItems[token]={kind,id,item,deletedAt:new Date().toISOString()};
+        const index = Object.keys(record[kind]).indexOf(id);
+        record.deletedItems[token]={kind,id,item,index,deletedAt:new Date().toISOString()};
         delete record[kind][id];
         if (kind==='observations' && record.notes.fieldDraft?.id===id) delete record.notes.fieldDraft;
         writeInspectionRecord(record);
@@ -459,7 +460,12 @@ window.InspectionStore = {
         const record=readInspectionRecord(), entry=record.deletedItems?.[token];
         if (!entry) throw new Error('This deleted item is no longer available.');
         if (record[entry.kind][entry.id]) throw new Error('A newer item uses this location. It was not overwritten.');
-        record[entry.kind][entry.id]=entry.item;
+        // Capture order determines the numbers in Field review. Older deleted
+        // items did not store a position, so keep their append behavior.
+        const items = Object.entries(record[entry.kind]);
+        const index = Number.isInteger(entry.index) && entry.index >= 0 ? entry.index : items.length;
+        items.splice(index, 0, [entry.id, entry.item]);
+        record[entry.kind] = Object.fromEntries(items);
         delete record.deletedItems[token];
         writeInspectionRecord(record);
     },

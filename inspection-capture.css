@@ -358,7 +358,7 @@ summary::-webkit-details-marker { display: none; }
 #fieldFollowups ul, #reviewFollowups ul, #exceptions { margin: 0; gap: 0; }
 #fieldFollowups li, #reviewFollowups li, #exceptions li { line-height: 1.4; }
 #fieldFollowups li + li, #reviewFollowups li + li, #exceptions li + li { border-top: 1px solid var(--line); }
-#fieldFollowups button, #reviewFollowups button, #exceptions button {
+#fieldFollowups button, #reviewFollowups button, #exceptions button:first-child {
     color: var(--active);
     font-weight: 550;
     line-height: 1.35;
@@ -371,11 +371,12 @@ summary::-webkit-details-marker { display: none; }
 #captureSections { display: grid; gap: .45rem; margin-top: 1.2rem; }
 #captureSections label { padding-inline: .25rem; }
 #sectionPicker { border: 0; }
-#exceptions button {
+#exceptions button:first-child {
     display: grid;
     grid-template-columns: 4rem minmax(0, 1fr) auto;
-    gap: .75rem;
+    gap: .65rem;
     color: var(--ink);
+    font-size: .94rem;
     overflow-wrap: anywhere;
 }
 #exceptions img {
@@ -386,7 +387,7 @@ summary::-webkit-details-marker { display: none; }
     background: var(--canvas);
 }
 #exceptions small { display: block; margin-top: .2rem; font-size: .89rem; font-weight: 450; }
-#exceptions button::after {
+#exceptions button:first-child::after {
     content: "";
     width: 7px;
     height: 7px;
@@ -395,6 +396,62 @@ summary::-webkit-details-marker { display: none; }
     border-width: 1.8px 1.8px 0 0;
     transform: rotate(45deg);
 }
+.trash-icon {
+    --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3 6h18M9 6V3h6v3M5.5 6l1 14a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7'/%3E%3C/svg%3E");
+}
+.swipe-row { position: relative; overflow: hidden; --reveal: 0px; }
+.swipe-row[data-open] { --reveal: 4.5rem; }
+.swipe-row[data-open] button:first-child::after { visibility: hidden; }
+.swipe-row button:first-child {
+    touch-action: pan-y pinch-zoom;
+    -webkit-touch-callout: none;
+    transform: translateX(calc(-1 * var(--reveal)));
+    outline-offset: -3px;
+}
+#exceptions .swipe-delete {
+    position: absolute;
+    inset: .35rem 0 .35rem auto;
+    width: var(--reveal);
+    overflow: hidden;
+    padding: 0;
+    flex-direction: column;
+    justify-content: center;
+    background: var(--accent);
+    color: #fff;
+    font-size: .9rem;
+    gap: .28rem;
+    --icon-size: 1.4rem;
+    outline-offset: -3px;
+}
+.swipe-row:not([data-open]) .swipe-delete { visibility: hidden; }
+#exceptions [data-dragging] .swipe-delete { visibility: visible; pointer-events: none; }
+#exceptions [data-armed] .swipe-delete { background: var(--active); }
+@media (prefers-reduced-motion: no-preference) {
+    .swipe-row:not([data-dragging]) button:first-child { transition: transform .16s ease-out; }
+    .swipe-row:not([data-dragging]) .swipe-delete { transition: width .16s ease-out; }
+}
+#deleteBlurryPhoto { flex: none; width: 46px; color: var(--active); background: var(--canvas); }
+#reviewDeletion {
+    position: fixed;
+    z-index: 3;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + .8rem);
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(23rem, calc(100% - 2rem));
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: .7rem;
+    padding: .4rem .5rem .4rem .85rem;
+    border-radius: 18px;
+    color: white;
+    background: var(--ink);
+    box-shadow: 0 .3rem 1.5rem #14182626;
+    font-size: .96rem;
+}
+#deletedThumbnail { width: 2.35rem; height: 2.35rem; object-fit: cover; border-radius: 8px; }
+#undoDeletion { margin-left: auto; color: white; background: #ffffff20; font-weight: 600; }
+#review:has(#reviewDeletion:not([hidden])) { padding-bottom: 4.5rem; }
 #reviewAttention { border-left: 4px solid #dc8723; }
 #reviewAttention p { font-size: .95rem; color: var(--quiet); margin: .5rem 0; }
 #reviewAssignRoom, #confirmWaterEvidence, #detailForm { margin-top: 1rem; }

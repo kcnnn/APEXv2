@@ -1,4 +1,5 @@
 import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=2';
+import { enableSwipeDelete } from './inspection-review-swipe.js';
 import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=11';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
@@ -458,17 +459,83 @@ function reviewLabel(photo) {
     return photo.guidedLabel || photo.label || subjectFor(photo.fieldCaptureShot).label;
 }
 
+const isBlurry = photo => /\bblurry\b/i.test(photo.issue);
+const recentDeletions = [];
+let deletionTimer;
+
+function showDeletionNotice(error) {
+    clearTimeout(deletionTimer);
+    const last = recentDeletions.at(-1);
+    ui.reviewDeletion.hidden = !last && !error;
+    if (ui.reviewDeletion.hidden) return;
+    ui.deletedThumbnail.hidden = !!error || !last?.thumbnail;
+    if (!ui.deletedThumbnail.hidden) ui.deletedThumbnail.src = last.thumbnail;
+    ui.deletionStatus.textContent = error || 'Photo deleted';
+    ui.undoDeletion.hidden = !last || !!error;
+    deletionTimer = setTimeout(() => {
+        ui.reviewDeletion.hidden = true;
+        recentDeletions.length = 0;
+    }, 8000);
+}
+
+function deleteBlurryPhoto(id, revision) {
+    const record = store.get();
+    const photo = reviewPhotos(record).find(entry => entry.id === id);
+    try {
+        if (record.id !== recordId || !photo || photo.revision !== revision || !isBlurry(photo)) {
+            throw new Error('This photo changed. Nothing was deleted.');
+        }
+        const token = store.deleteReviewItem('photos', id);
+        recentDeletions.push({ token, thumbnail: photo.thumbnail });
+    } catch (error) {
+        if (ui.reviewPhotoDialog.open) ui.reviewPhotoStatus.textContent = error.message;
+        else showDeletionNotice(error.message);
+        return;
+    }
+    if (ui.reviewPhotoDialog.open) ui.reviewPhotoDialog.close();
+    render();
+    showDeletionNotice();
+}
+
+ui.undoDeletion.onclick = () => {
+    const last = recentDeletions.at(-1);
+    if (!last) return;
+    try {
+        if (store.get().id !== recordId) throw new Error('The active inspection changed.');
+        store.restoreReviewItem(last.token);
+    } catch (error) {
+        showDeletionNotice(error.message);
+        return;
+    }
+    recentDeletions.pop();
+    render();
+    showDeletionNotice();
+    void checkSavedPhotos();
+};
+
 function renderPhotoReview() {
     const record = store.get();
     const photos = reviewPhotos(record);
     const exceptions = photos.filter(photo => photo.issue);
     const unchecked = photos.filter(photo => photo.unchecked).length;
     ui.exceptions.hidden = !exceptions.length;
-    ui.exceptions.replaceChildren(...exceptions.map(photo => {
+    // Checks can finish mid-swipe. Leave unchanged rows (and their pointer
+    // capture) in place as other warnings appear or disappear.
+    const key = photo => JSON.stringify([photo.id, photo.revision, reviewLabel(photo), photo.number, photo.issue]);
+    const keys = new Set(exceptions.map(key));
+    for (const row of [...ui.exceptions.children]) {
+        if (!keys.has(row.dataset.key)) row.remove();
+    }
+    exceptions.forEach((photo, index) => {
+        const current = ui.exceptions.children[index];
+        const photoKey = key(photo);
+        if (current?.dataset.key === photoKey) return;
         const li = document.createElement('li');
+        li.dataset.key = photoKey;
         const button = document.createElement('button');
         const image = document.createElement('img');
         image.alt = '';
+        image.draggable = false;
         if (photo.thumbnail) image.src = photo.thumbnail;
         else void store.getPhoto(photo.id).then(original => {
             if (original && image.isConnected) image.src = original;
@@ -483,8 +550,9 @@ function renderPhotoReview() {
         button.append(image, caption);
         button.onclick = () => void openReviewPhoto(photo.id);
         li.append(button);
-        return li;
-    }));
+        if (isBlurry(photo)) enableSwipeDelete(li, button, () => deleteBlurryPhoto(photo.id, photo.revision));
+        ui.exceptions.insertBefore(li, current || null);
+    });
     const configured = window.isAPIKeyConfigured();
     ui.reviewStatus.textContent = '';
     ui.setupReview.hidden = !unchecked || configured;
@@ -575,6 +643,8 @@ function showReviewIssue(photo) {
     ui.reviewPhotoNumber.textContent = reviewNumber(photo);
     ui.reviewPhotoIssue.textContent = photo.issue || '';
     ui.retakePhoto.hidden = photo.replaced || photo.fieldCaptureShot === risk.id;
+    ui.deleteBlurryPhoto.hidden = !isBlurry(photo);
+    ui.deleteBlurryPhoto.onclick = () => deleteBlurryPhoto(photo.id, photo.revision);
 }
 
 function showReviewLabel(photo) {

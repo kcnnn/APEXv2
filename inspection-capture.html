@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
     <link rel="stylesheet" href="apex-ui.css">
-    <link rel="stylesheet" href="inspection-capture.css?v=24">
+    <link rel="stylesheet" href="inspection-capture.css?v=25">
 </head>
 <body>
     <main>
@@ -144,6 +144,11 @@
                 <div id="reviewNoteList"></div>
             </section>
             <a class="review-report-link icon record-icon" href="inspection-review.html">Open inspection record</a>
+            <div id="reviewDeletion" hidden>
+                <img id="deletedThumbnail" alt="" hidden>
+                <span id="deletionStatus" role="status"></span>
+                <button id="undoDeletion" type="button">Undo</button>
+            </div>
         </section>
         <details id="settings">
             <summary class="icon settings-icon">Background review settings</summary>
@@ -177,6 +182,7 @@
             <div class="review-photo-actions">
                 <p id="reviewPhotoIssue"></p>
                 <button id="retakePhoto" type="button" class="primary icon camera-icon">Retake</button>
+                <button id="deleteBlurryPhoto" type="button" class="icon trash-icon" aria-label="Delete blurry photo" title="Delete blurry photo" hidden></button>
             </div>
             <p id="reviewPhotoStatus" role="status"></p>
             <label for="reviewPhotoLocation">Photo location</label>
@@ -195,8 +201,8 @@
             </form>
         </dialog>
     </main>
-    <script src="inspection-store.js?v=17"></script>
+    <script src="inspection-store.js?v=18"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=48"></script>
+    <script type="module" src="inspection-capture.js?v=49"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>
