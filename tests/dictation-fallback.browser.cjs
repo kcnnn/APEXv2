@@ -38,7 +38,7 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Record voice note', exact: true }).tap();
         await page.getByText('Recording on this device…').waitFor();
         await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
-        await page.getByText('Voice recording saved on this device.').waitFor();
+        await page.getByText('Voice recording saved. Set up OpenAI to transcribe it.').waitFor();
         const localAudio = await page.evaluate(async () => {
             const note = Object.values(InspectionStore.get().observations).find(note => note.audioPending);
             const audio = note && await InspectionStore.readStoredAsset(note.audioKey);
@@ -65,8 +65,6 @@ const { chromium } = require('playwright');
         });
         await page.evaluate(() => {
             localStorage.setItem('chatgpt_api_key', 'sk-test');
-            const previous = InspectionStore.get().notes.fieldCapture;
-            InspectionStore.note('fieldCapture', { ...previous, aiVoice: true });
         });
         await page.reload();
         await page.locator('#savedFieldNotes').getByText(/Downspout is aluminum and painted/).waitFor();

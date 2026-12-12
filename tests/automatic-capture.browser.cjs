@@ -114,7 +114,7 @@ const { chromium } = require('playwright');
         });
         await page.evaluate(async () => {
             await navigator.serviceWorker.ready;
-            InspectionStore.setFieldCapturePreferences({ aiVoice: true });
+            localStorage.setItem('apex_field_capture_preferences_v1', '{"aiVoice":false}');
         });
         await page.waitForFunction(() => navigator.serviceWorker.controller);
         await page.context().setOffline(true);

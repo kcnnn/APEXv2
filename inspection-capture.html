@@ -119,10 +119,8 @@
         </section>
         <details id="settings">
             <summary>Background review settings</summary>
-            <p>When an OpenAI key is configured, APEX sends field photos to OpenAI for automatic labeling and quality checks.</p>
-            <label><input id="aiVoice" type="checkbox"> Use OpenAI to transcribe queued voice recordings</label>
+            <p>With an OpenAI key configured, APEX automatically checks field photos and transcribes queued voice recordings when online.</p>
             <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
-            <p id="aiPreferenceStatus" role="status"></p>
             <p id="offlineStatus" role="status"></p>
         </details>
         <dialog id="reviewPhotoDialog" aria-labelledby="reviewPhotoTitle">
@@ -136,8 +134,8 @@
             <select id="reviewPhotoLocation"></select>
         </dialog>
     </main>
-    <script src="inspection-store.js?v=9"></script>
+    <script src="inspection-store.js?v=10"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=23"></script>
+    <script type="module" src="inspection-capture.js?v=24"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

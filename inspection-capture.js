@@ -40,11 +40,9 @@ const subjectsByLoss = {
 };
 
 const lossNames = { hail: 'Hail', wind: 'Wind', water: 'Water', other: 'Other' };
-const session = {
-    ...(initial.notes.fieldCapture || { loss: '', active: '' }),
-    ...store.fieldCapturePreferences()
-};
+const session = { ...(initial.notes.fieldCapture || { loss: '', active: '' }) };
 delete session.taps;
+delete session.aiVoice;
 const aiJobs = new Set();
 const reviewRequested = new URLSearchParams(location.search).has('review');
 let reviewShown = reviewRequested && !!subjectsByLoss[session.loss];
@@ -122,7 +120,6 @@ function render() {
     ui.automaticLocation.hidden = activeItem() === automatic;
     ui.photoLocations.hidden = activeItem() === risk;
     ui.settings.hidden = reviewShown;
-    ui.aiVoice.checked = !!session.aiVoice;
     renderVoiceSetup();
     renderCamera();
     ui.reviewButton.disabled = opening || saving || encoding;
@@ -799,28 +796,24 @@ let transcribing = false;
 let transcriptionRequested = false;
 function renderVoiceSetup() {
     const pending = Object.values(store.get().observations).some(note => note.audioPending);
-    const configured = window.isAPIKeyConfigured();
-    ui.voiceSetup.hidden = activeItem() === risk || !pending || (session.aiVoice && configured);
-    ui.voiceSetup.href = configured ? '#settings' : 'api-setup.html?return=inspection-capture.html';
-    ui.voiceSetup.textContent = configured ? 'Enable voice transcription' : 'Set up OpenAI to transcribe';
-    ui.voiceSetup.onclick = () => {
-        if (configured) ui.settings.open = true;
-    };
+    ui.voiceSetup.hidden = activeItem() === risk || !pending || window.isAPIKeyConfigured();
+    ui.voiceSetup.href = 'api-setup.html?return=inspection-capture.html';
+    ui.voiceSetup.textContent = 'Set up OpenAI to transcribe';
 }
 
 async function transcribeSavedNotes() {
-    if (!session.aiVoice || !navigator.onLine || !window.isAPIKeyConfigured()) return;
+    if (!navigator.onLine || !window.isAPIKeyConfigured()) return;
     transcriptionRequested = true;
     if (transcribing) return;
     transcribing = true;
     try {
-        while (transcriptionRequested && session.aiVoice && navigator.onLine) {
+        while (transcriptionRequested && navigator.onLine && window.isAPIKeyConfigured()) {
             transcriptionRequested = false;
             for (const note of Object.values(store.get().observations).filter(note => note.audioPending)) {
-                if (!session.aiVoice || !navigator.onLine || store.get().id !== recordId) break;
+                if (!navigator.onLine || !window.isAPIKeyConfigured() || store.get().id !== recordId) break;
                 try {
                     const audio = await store.readStoredAsset(note.audioKey);
-                    if (!audio || !session.aiVoice || !navigator.onLine || store.get().id !== recordId) continue;
+                    if (!audio || !navigator.onLine || !window.isAPIKeyConfigured() || store.get().id !== recordId) continue;
                     const body = new FormData();
                     const extension = audio.type.includes('mp4') ? 'mp4' : audio.type.includes('ogg') ? 'ogg' : audio.type.includes('aac') ? 'aac' : 'webm';
                     body.set('file', audio, 'field-note.' + extension);
@@ -845,7 +838,7 @@ async function transcribeSavedNotes() {
                     const { text, segments } = await response.json();
                     const current = store.get();
                     if (typeof text === 'string' && text.trim() && current.id === recordId &&
-                        session.aiVoice && current.observations[note.id]?.audioKey === note.audioKey) {
+                        current.observations[note.id]?.audioKey === note.audioKey) {
                         if (shots.length) {
                             const captured = shots.filter(shot => Object.values(current.photos)
                                 .some(photo => photo.fieldCaptureBatch === shot.batch));
@@ -914,7 +907,7 @@ async function recordOfflineVoice(target, batch, camera = false) {
                     cameraShots: job.cameraShots?.map(({ at, batch, target }) => ({ at, batch, target: target.id }))
                 }, audio);
                 finishPhotoBatch(batch);
-                ui.voiceStatus.textContent = session.aiVoice && navigator.onLine && !window.isAPIKeyConfigured()
+                ui.voiceStatus.textContent = navigator.onLine && !window.isAPIKeyConfigured()
                     ? 'Voice recording saved. Set up OpenAI to transcribe it.'
                     : 'Voice recording saved on this device.';
                 renderVoiceSetup();
@@ -1411,28 +1404,10 @@ ui.openingFallback.onsubmit = event => {
     try { saveOpeningNote(transcript, false); }
     catch (error) { ui.openingStatus.textContent = error.message; }
 };
-function applyBackgroundReviewPreferences() {
-    const preferences = store.fieldCapturePreferences();
-    if (session.aiVoice === preferences.aiVoice) return;
-    session.aiVoice = preferences.aiVoice;
+window.addEventListener('storage', event => {
+    if (event.key !== 'chatgpt_api_key' && event.key !== null) return;
     render();
     void transcribeSavedNotes();
-}
-
-function saveBackgroundReviewPreferences() {
-    try {
-        store.setFieldCapturePreferences({ aiVoice: ui.aiVoice.checked });
-        applyBackgroundReviewPreferences();
-        ui.aiPreferenceStatus.textContent = '';
-    } catch {
-        render();
-        ui.aiPreferenceStatus.textContent = 'These settings could not be saved in this browser.';
-    }
-}
-
-ui.aiVoice.onchange = saveBackgroundReviewPreferences;
-window.addEventListener('storage', event => {
-    if (event.key === 'apex_field_capture_preferences_v1' || event.key === null) applyBackgroundReviewPreferences();
 });
 ui.preview.onloadeddata = () => { ui.shutter.disabled = saving || encoding || !activeItem(); };
 ui.shutter.onclick = () => {

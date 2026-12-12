@@ -1,5 +1,4 @@
 const INSPECTION_STORE_KEY = 'apex_inspection_record_v1';
-const FIELD_CAPTURE_PREFERENCES_KEY = 'apex_field_capture_preferences_v1';
 const pendingInspectionSaves = new Set();
 let inspectionDatabase;
 
@@ -115,34 +114,8 @@ function makeThumbnail(dataUrl) {
     });
 }
 
-function fieldCapturePreferences() {
-    const saved = localStorage.getItem(FIELD_CAPTURE_PREFERENCES_KEY);
-    if (saved !== null) {
-        try {
-            const preferences = JSON.parse(saved);
-            return { aiVoice: preferences?.aiVoice === true };
-        } catch {
-            return { aiVoice: false };
-        }
-    }
-    const legacy = readInspectionRecord().notes.fieldCapture;
-    return { aiVoice: legacy?.aiVoice === true };
-}
-
-function setFieldCapturePreferences(preferences) {
-    localStorage.setItem(FIELD_CAPTURE_PREFERENCES_KEY, JSON.stringify({
-        aiVoice: preferences.aiVoice === true
-    }));
-}
-
 window.InspectionStore = {
-    fieldCapturePreferences,
-    setFieldCapturePreferences,
     startNew() {
-        if (localStorage.getItem(FIELD_CAPTURE_PREFERENCES_KEY) === null) {
-            const previous = fieldCapturePreferences();
-            if (previous.aiVoice) setFieldCapturePreferences(previous);
-        }
         writeInspectionRecord({ startedAt: new Date().toISOString(), photos: {}, absences: {}, notes: {} });
     },
     get: readInspectionRecord,
