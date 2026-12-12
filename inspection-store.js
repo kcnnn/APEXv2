@@ -69,7 +69,7 @@ function normalizeGuidedPhotoLabel(label) {
     return label.replace(/^Roof overview(?:\s+overview)+\b/i, 'Roof overview');
 }
 
-const captureRoomType = /\b(bedroom|bath\s?room|kitchen|laundry room|living room)\b/i;
+const captureRoomType = /\b(bedroom|bath\s?room|kitchen|laundry room|living room|hallway|dining room|family room|office|garage|basement|utility room|attic|foyer)\b/i;
 
 function captureRoomLabel(name) {
     const match = captureRoomType.exec(name);
@@ -417,6 +417,30 @@ window.InspectionStore = {
         }
         writeInspectionRecord(record);
     },
+    // Name a whole provisional section in one write, including photos still
+    // saving to IndexedDB and recordings waiting for a transcript.
+    nameFieldSection(recordId, capture, previous, place, labelFor) {
+        const record = readInspectionRecord();
+        if (record.id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
+        const location = { fieldCaptureShot: place.id, section: place.section, elevationKey: place.elevationKey };
+        for (const note of Object.values(record.observations)) {
+            if (note.fieldCaptureShot === previous.id) Object.assign(note, location, { location: place.label });
+            for (const shot of note.cameraShots || []) {
+                if (shot.target === previous.id) shot.target = place.id;
+            }
+        }
+        for (const photo of Object.values(record.photos)) {
+            if (photo.fieldCaptureShot !== previous.id) continue;
+            const label = labelFor(photo.fieldCaptureNarrated && record.observations[photo.fieldCaptureNoteId]?.details);
+            Object.assign(photo, location, { label });
+            if (!photo.guidedLabelEdited) delete photo.guidedLabel;
+            else if (photo.guidedLabel?.startsWith(previous.label + ' · ')) {
+                photo.guidedLabel = labelFor() + photo.guidedLabel.slice(previous.label.length);
+            }
+        }
+        record.notes.fieldCapture = capture;
+        writeInspectionRecord(record);
+    },
     async saveFieldRecording(recordId, observation, audio) {
         const id = inspectionId();
         const audioKey = recordId + ':field-audio:' + id;
@@ -424,6 +448,8 @@ window.InspectionStore = {
             await originalTransaction(audioKey, audio);
             const record = readInspectionRecord();
             if (record.id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
+            // The room may have been named during the audio write.
+            if (typeof observation === 'function') observation = observation();
             record.observations[id] = {
                 ...observation, id, audioKey, audioPending: true, source: 'Inspector note',
                 updatedAt: new Date().toISOString()

@@ -1,11 +1,12 @@
 import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=3';
 import { enableSwipeDelete } from './inspection-review-swipe.js';
-import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=12';
+import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=13';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
 import { photoReviewImage } from './inspection-risk-photo.js?v=4';
+import { elevationObservation, elevationSubjects, exteriorLocations } from './inspection-section-labels.js';
 
 const store = window.InspectionStore;
 const initial = store.get();
@@ -18,6 +19,9 @@ const slopes = ['North', 'East', 'South', 'West'].map(direction => ({
     id: direction.toLowerCase(), label: direction + ' slope', section: 'Roof overview'
 }));
 const roof = { id: 'roof', label: 'Roof', section: 'Roof overview' };
+const roofElements = ['Ridge', 'Valley', 'Flashing', 'Vent', 'Chimney', 'Skylight', 'Eaves', 'Gutter'].map(label => ({
+    id: 'roof-' + label.toLowerCase(), label, section: roof.section, roofElement: true
+}));
 const hailSlopes = ['Front', 'Right', 'Rear', 'Left'].map(side => ({
     id: side.toLowerCase() + '-slope', label: side + ' slope', section: 'Roof overview'
 }));
@@ -89,10 +93,10 @@ function roomChoices() {
 function locationGroups() {
     if (!session.loss) return [];
     const rooms = roomChoices();
-    const outside = [['Elevations', elevations], ['Roof', [roof, ...hailSlopes, ...(session.loss === 'wind' ? slopes : [])]]];
+    const outside = [['Elevations', elevations], ['Roof', [roof, ...hailSlopes, ...slopes, ...roofElements]]];
     const inside = ['Rooms', rooms];
     const groups = ['water', 'other'].includes(session.loss) ? [inside, ...outside] : [...outside, inside];
-    const custom = session.namedSections?.filter(item => !rooms.includes(item));
+    const custom = session.namedSections?.filter(item => !rooms.includes(item) && !item.pendingLocation);
     if (custom?.length) groups.push(['Other areas', custom]);
     return groups;
 }
@@ -129,14 +133,19 @@ function subjectFor(id) {
     if (id === risk.id) return risk;
     return session.namedSections?.find(item => item.id === id) || standardLocations.get(id) || lossDetail;
 }
-const standardLocations = new Map([...elevations, roof, ...hailSlopes, ...slopes, ...waterRooms, ...interiorRooms,
+const standardLocations = new Map([...elevations, roof, ...hailSlopes, ...slopes, ...roofElements, ...waterRooms, ...interiorRooms,
     ...legacySubjects].map(item => [item.id, item]));
-const photoLabel = item => item.section === 'Roof overview' && item.id !== roof.id
-    ? 'Roof · ' + item.label : item.label;
+function photoLabel(item) {
+    if (item.elevationKey) return 'Elevation · ' + item.label.split(' ')[0];
+    if (item.section === roof.section && item.id !== roof.id) return 'Roof · ' + item.label;
+    return item.label;
+}
 
 const activeItem = () => subjectFor(session.active);
 const currentSection = () => activeItem() === automatic ? session.waterRoom : session.active;
-const lockSection = item => session.activeSection === item.id ? { ...item, lockedSection: true } : item;
+// Pending shots, the recorder and its callbacks share the same reference until
+// we know the section name. Never substitute the room active at upload time.
+const lockSection = item => session.activeSection === item.id && !item.pendingLocation ? { ...item, lockedSection: true } : item;
 const fieldPhotos = (includePending = false, record = store.get()) => Object.entries(record.photos)
     .filter(([, photo]) => photo.fieldCaptureShot && (photo.storageStatus === 'saved' ||
         (includePending && photo.storageStatus === 'saving')))
@@ -161,7 +170,12 @@ function renderCamera() {
     ui.shutterActions.hidden = !stream;
     ui.openCamera.hidden = !!stream;
     ui.openCamera.disabled = opening || savingSingle || ui.voice.hasAttribute('data-finishing');
-    ui.cameraTarget.textContent = retake ? 'Retake photo ' + retake.number + ' · ' + reviewLabel(retake)
+    if (stream && ui.progressText.parentNode !== ui.captureToolbar) ui.captureToolbar.prepend(ui.progressText);
+    if (!stream && ui.progressText.parentNode !== ui.sectionHeading) ui.sectionHeading.append(ui.progressText);
+    const pending = !retake && activeItem().pendingLocation;
+    ui.nameCaptureSection.hidden = !pending;
+    ui.nameCaptureSection.disabled = opening || savingSingle;
+    ui.cameraTarget.textContent = pending ? '' : retake ? 'Retake photo ' + retake.number + ' · ' + reviewLabel(retake)
         : activeFollowup?.key === 'texture' ? waterRoomPhotoLabel(activeFollowup.item, activeFollowup.label) : activeFollowup?.text ||
         (currentSection() ? photoLabel(subjectFor(currentSection())) : '');
     ui.shutter.disabled = savingSingle || pendingPhotos >= maxPendingPhotos || !cameraFrameReady();
@@ -182,7 +196,7 @@ function render() {
     ui.review.hidden = !reviewShown;
     ui.progressText.textContent = pendingPhotos ? photos.length + ' saved · ' + pendingPhotos + ' saving' : progress;
     ui.automaticLocation.hidden = activeItem() === automatic;
-    ui.settings.hidden = reviewShown;
+    ui.photoLocations.hidden = !!session.activeSection;
     renderVoiceSetup();
     renderCamera();
     ui.reviewButton.disabled = opening || pendingPhotos > 0;
@@ -243,18 +257,21 @@ function render() {
 
 function renderSectionPicker(photos) {
     const notes = Object.values(store.get().observations);
-    const ids = new Set([...(session.sectionOrder || []), currentSection(),
-        ...photos.map(photo => photo.fieldCaptureShot), ...notes.map(note => note.fieldCaptureShot)]);
-    const choices = [...ids].filter(id => id && id !== automatic.id && id !== risk.id).map(subjectFor);
+    const occupied = new Set([currentSection(), ...photos.map(photo => photo.fieldCaptureShot),
+        ...notes.map(note => note.fieldCaptureShot)]);
+    const ids = new Set([...(session.sectionOrder || []), ...occupied]);
+    const choices = [...ids].filter(id => id && id !== automatic.id && id !== risk.id).map(subjectFor)
+        .filter(item => !item.pendingLocation || occupied.has(item.id));
     const selected = currentSection() || automatic.id;
     // Avoid rebuilding options underneath an open native picker.
-    const signature = JSON.stringify(choices.map(item => item.id));
+    const signature = JSON.stringify(choices.map(item => [item.id, photoLabel(item)]));
     if (ui.sectionPicker.dataset.choices !== signature) {
         ui.sectionPicker.replaceChildren(new Option('Automatic from notes', automatic.id),
             ...choices.map(item => new Option(photoLabel(item), item.id)));
         ui.sectionPicker.dataset.choices = signature;
     }
     ui.sectionPicker.value = selected;
+    ui.captureSections.hidden = !choices.length;
     ui.sectionPicker.disabled = ui.newCaptureSection.disabled = opening || savingSingle;
 }
 
@@ -270,9 +287,13 @@ function changeCaptureSection(item) {
         delete session.activeSection;
         delete session.waterRoom;
     } else {
+        if (item.pendingLocation && !session.namedSections?.includes(item)) {
+            session.namedSections = [...(session.namedSections || []), item];
+        }
         session.activeSection = item.id;
         session.sectionOrder = [...new Set([...(session.sectionOrder || []), item.id])];
         if (item.waterRoom) session.waterRoom = item.id;
+        else delete session.waterRoom;
     }
     session.active = item.id;
     retake = undefined;
@@ -289,10 +310,72 @@ function changeCaptureSection(item) {
     return true;
 }
 
+function nameSection(pending, place, manual = false) {
+    if (!pending.pendingLocation) return;
+    const previousId = pending.id;
+    const active = session.activeSection === previousId;
+    const namedSections = session.namedSections.filter(section => section.id !== previousId);
+    // Two visits to "bedroom" via New section are separate rooms. Selecting
+    // an existing section explicitly, on the other hand, resumes that room.
+    if (!manual && place.room && place.id) {
+        const record = store.get();
+        if ([...Object.values(record.observations), ...Object.values(record.photos)]
+            .some(entry => entry.fieldCaptureShot === place.id)) {
+            let number = 2;
+            const prefix = place.label + ' · ';
+            while (namedSections.some(item => item.label === prefix + number)) number++;
+            place = { ...place, id: undefined, label: prefix + number };
+        }
+    }
+    if (!place.id) {
+        place = { ...place, id: previousId };
+        namedSections.push(place);
+    }
+    const next = {
+        ...session, namedSections,
+        sectionOrder: [...new Set(session.sectionOrder.map(id => id === previousId ? place.id : id))]
+    };
+    if (active) {
+        next.active = next.activeSection = place.id;
+        if (place.waterRoom) next.waterRoom = place.id;
+    }
+    store.nameFieldSection(recordId, next, pending, place, details =>
+        details ? narratedPhotoLabel(place, details) : photoLabel(place));
+    Object.assign(session, next);
+    // Existing in-flight camera and microphone callbacks still hold pending.
+    Object.assign(pending, place);
+    delete pending.pendingLocation;
+    for (const preview of queuedVoicePreviews) {
+        if (preview.section === previousId) preview.section = place.id;
+    }
+    if (place.waterRoom && ![...ui.reviewRoomChoice.options].some(option => option.value === place.id)) {
+        ui.reviewRoomChoice.add(new Option(place.label, place.id));
+    }
+    ui.subjects.dataset.loss = '';
+    if (ui.newSectionDialog.dataset.section === previousId) ui.newSectionDialog.close();
+    if (active) refreshVoiceField(true);
+    render();
+    checkSavedPhotos();
+}
+
+function identifySection(target, transcript) {
+    if (!target.pendingLocation || !transcript) return;
+    for (const sentence of transcript.split(/[.!?\n]+/)) {
+        const locations = spokenLocations(sentence);
+        if (locations.length === 1) nameSection(target, locations[0]);
+        if (locations.length) return;
+    }
+}
+
 function damageTargets(context) {
-    return [...new Set(context.split('\n').map(note =>
-        mechanicalDamageFromNotes(note) || dictatedDent(note)
-    ).filter(Boolean))];
+    return [...new Set(context.split('\n').map(note => {
+        const { subject, finding } = elevationObservation(note);
+        if (finding) {
+            const [damage, position] = finding.toLowerCase().split(' at ');
+            return damage + (position ? ' at the ' + position + ' of the ' : ' on the ') + subject.toLowerCase();
+        }
+        return mechanicalDamageFromNotes(note) || dictatedDent(note);
+    }).filter(Boolean))];
 }
 
 function notesMentionDownspout(note) {
@@ -481,7 +564,7 @@ function renderFieldEvidence() {
         container.hidden = !tasks.length;
         container.querySelector('ul').replaceChildren(...tasks.map(task => {
             const li = document.createElement('li');
-            const text = container === ui.reviewFollowups || task.item.waterRoom ? task.item.label + ' · ' + task.text : task.text;
+            const text = container === ui.reviewFollowups || task.item.waterRoom ? photoLabel(task.item) + ' · ' + task.text : task.text;
             if (task.kind === 'note') {
                 li.textContent = text;
                 return li;
@@ -509,8 +592,13 @@ function renderFieldEvidence() {
     const needsLocation = unlocated.some(photo => photo.fieldCaptureNoteId &&
         record.observations[photo.fieldCaptureNoteId]?.details);
     ui.photoLocationPrompt.hidden = !needsLocation || item !== automatic;
-    ui.reviewLocationPrompt.hidden = !unlocated.length;
     if (reviewShown) {
+        const unnamed = session.namedSections?.find(section => section.pendingLocation &&
+            (photos.some(photo => photo.fieldCaptureShot === section.id) ||
+                Object.values(record.observations).some(note => note.fieldCaptureShot === section.id)));
+        ui.reviewLocationPrompt.hidden = !unlocated.length && !unnamed;
+        ui.reviewLocationPrompt.textContent = unnamed ? 'Name ' + unnamed.label : 'Confirm photo locations';
+        ui.reviewLocationPrompt.dataset.section = unnamed?.id || '';
         const canAssignTogether = locatesWaterRoom(automatic) && unlocated.length > 1;
         ui.reviewAssignRoom.hidden = !canAssignTogether;
         if (canAssignTogether) {
@@ -566,7 +654,7 @@ function reviewPhotos(record) {
         const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (check?.subjectId === subject ? check.issue : '');
         const replaced = retaken.has(photo.id);
         const active = !replaced && subject !== risk.id;
-        const unchecked = active && (subject !== automatic.id || locatesWaterRoom(automatic)) &&
+        const unchecked = active && !subjectFor(subject).pendingLocation && (subject !== automatic.id || locatesWaterRoom(automatic)) &&
             (check?.subjectId !== subject || check.failed || check.version !== photoCheckVersion(subjectFor(subject)));
         return { ...photo, number, replaced, issue: active ? issue : '', unchecked };
     });
@@ -747,9 +835,12 @@ function renderReviewThumbnails(photos, record) {
 
 function photoDetail(photo) {
     const label = photo.guidedLabel || photo.label || '';
-    const location = photoLabel(subjectFor(photo.fieldCaptureShot));
-    if (label === location) return '';
-    return label.startsWith(location + ' · ') ? label.slice(location.length + 3) : label;
+    const item = subjectFor(photo.fieldCaptureShot);
+    for (const location of [photoLabel(item), item.label]) {
+        if (label === location) return '';
+        if (label.startsWith(location + ' · ')) return label.slice(location.length + 3);
+    }
+    return label;
 }
 
 function reviewNumber(photo) {
@@ -959,6 +1050,7 @@ ui.reviewAssignRoom.onsubmit = event => {
 };
 
 ui.reviewLocationPrompt.onclick = () => {
+    if (ui.reviewLocationPrompt.dataset.section) return showSectionNames(ui.reviewLocationPrompt.dataset.section);
     const record = store.get();
     const photo = savedPhotos().find(item => needsRoomConfirmation(item, record));
     if (photo) void openReviewPhoto(photo.id);
@@ -1187,8 +1279,10 @@ async function savePhoto(file, target, canvas, shot) {
         const replacement = original && retakeDetails(original, record);
         const location = original ? target : batchNote ? subjectFor(batchNote.fieldCaptureShot) :
             target === automatic && session.loss === 'water' && session.waterRoom ? subjectFor(session.waterRoom) : target;
+        const damageDetail = task?.kind === 'damage' && target.elevationKey && elevationObservation(task.target);
         const label = task?.kind.startsWith('water-') ? waterRoomPhotoLabel(target, waterVisibleSubject(task.label, new Set()))
-            : task?.kind === 'measurement' ? target.label + ' · Downspout'
+            : task?.kind === 'measurement' ? photoLabel(target) + ' · Downspout'
+            : damageDetail?.finding ? photoLabel(target) + ' · ' + damageDetail.label
             : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(location);
         const write = store.recordPhoto(location.section, replacement?.label || label, prepared.dataUrl, {
             id, fieldCaptureShot: location.id, elevationKey: location.elevationKey,
@@ -1224,7 +1318,7 @@ async function savePhoto(file, target, canvas, shot) {
 }
 
 const photoSubjects = {
-    elevations: ['Window', 'Window screen', 'Door', 'Garage door', 'Siding', 'Trim', 'Gutter', 'Downspout', 'Fascia', 'Soffit', 'Soft metal'],
+    elevations: elevationSubjects,
     roof: ['Shingle', 'Ridge', 'Flashing', 'Vent', 'Chimney', 'Skylight', 'Valley', 'Gutter', 'Test square', 'Roof accessory'],
     interior: ['Ceiling', 'Wall', 'Floor', 'Window', 'Door', 'Trim']
 };
@@ -1427,8 +1521,17 @@ async function checkPhoto(item, photo, context) {
         }
         const subjectFromEvidence = verifiedWater.has(waterEvidenceForSubject(visibleSubject))
             ? visibleSubject : [...verifiedWater].map(waterEvidenceLabel).find(Boolean);
-        const viewLabel = view === 'Overview' && !subject ? ['Overview']
-            : ['Close-up', 'Detail'].includes(view) && allowedSubjects?.includes(subject) ? [subject, view] : [];
+        const focused = !reviewWater && allowedSubjects?.includes(subject) && view !== 'Overview';
+        const viewLabel = view === 'Overview' && !subject ? ['Overview'] : focused ? [subject] : [];
+        // Only keep the adjuster's more specific observation when this photo's
+        // own narration and the visual check identify the same component.
+        if (item.elevationKey && focused && photo.fieldCaptureNarrated) {
+            const words = latest.observations[currentPhoto.fieldCaptureNoteId]?.details || '';
+            const observation = elevationObservation(words);
+            if (subject === observation.subject && observation.finding) viewLabel.push(observation.finding);
+        }
+        if (item.roofElement && viewLabel[0] === item.label) viewLabel.shift();
+        if (focused && (view === 'Close-up' || (view === 'Detail' && !item.elevationKey))) viewLabel.push(view);
         const waterSubject = verifiedWater.has('texture') ? 'Wall texture' : roomContext ? 'Overview' : subjectFromEvidence || visibleSubject ||
             (view === 'Overview' || subject === 'Overview' ? 'Overview' : '');
         const waterLabel = waterSubject || issue === 'Photo may show a different subject'
@@ -1541,7 +1644,7 @@ function runPhotoChecks() {
         const saved = record.photos[id];
         if (saved?.revision !== revision || retaken.has(id)) continue;
         const item = subjectFor(saved.fieldCaptureShot);
-        if (item === risk || (item === automatic && !locatesWaterRoom(item))) continue;
+        if (item.pendingLocation || item === risk || (item === automatic && !locatesWaterRoom(item))) continue;
         const photo = { ...saved, id };
         const context = photoContext(record, photo, item);
         const prior = record.notes['fieldPhotoReview:' + revision];
@@ -1597,7 +1700,16 @@ function refreshVoiceField(refreshHistory = false) {
     if (!liveEvidenceTimer) {
         liveEvidenceTimer = setTimeout(() => {
             liveEvidenceTimer = undefined;
-            if (store.get().id === recordId) renderFieldEvidence();
+            if (store.get().id !== recordId) return;
+            const current = recording || cameraDictation;
+            if (current?.target.pendingLocation && !ui.newSectionDialog.open) {
+                // Display interim speech immediately, but never commit an
+                // unfinished browser hypothesis as the name of a whole room.
+                const text = current.confirmedText ?? current.previewText ?? current.liveText;
+                try { identifySection(current.target, text); }
+                catch (error) { ui.captureStatus.textContent = error.message; }
+            }
+            renderFieldEvidence();
         }, 200);
     }
 }
@@ -1691,7 +1803,7 @@ async function transcribeSavedNotes() {
                         pending.details?.trim()) continue;
                     if (text) {
                         if (shots.length) {
-                            const captured = shots.filter(shot => Object.values(current.photos)
+                            const captured = pending.cameraShots.filter(shot => Object.values(current.photos)
                                 .some(photo => photo.fieldCaptureBatch === shot.batch));
                             const recognized = timed ? segments : [{ at: shots[0].at, text }];
                             saveCameraNarration(captured, recognized, subjectFor(pending.fieldCaptureShot), pending, text);
@@ -1722,14 +1834,14 @@ async function transcribeSavedNotes() {
 
 async function saveQueuedVoice(target, batch, cameraShots, audio, preview) {
     try {
-        const noteId = await store.saveFieldRecording(recordId, {
+        const noteId = await store.saveFieldRecording(recordId, () => ({
             section: target.section, location: target.label, elevationKey: target.elevationKey,
             fieldCaptureShot: target.id, fieldCaptureBatch: batch, details: '', dictated: true,
             ...(target.lockedSection ? { lockedCaptureSection: true } : {}),
             cameraShots: cameraShots?.map(({ at, batch, target }) => ({
                 at, batch, target: target.id, lockedSection: target.lockedSection
             }))
-        }, audio);
+        }), audio);
         if (preview) preview.noteId = noteId;
     } catch (error) {
         queuedVoicePreviews.delete(preview);
@@ -1901,23 +2013,21 @@ function finishPhotoBatch(batch) {
 
 function spokenLocations(transcript) {
     const rooms = spokenRooms(transcript);
-    const locations = new Set();
-    for (const match of transcript.matchAll(/\b(front|right|rear|back|left|north|east|south|west)[ -]+(elevation|side|slope)\b/gi)) {
-        if (/\b(?:not|rather than)\s+(?:the\s+)?$/i.test(transcript.slice(0, match.index))) continue;
-        const direction = match[1].toLowerCase() === 'back' ? 'rear' : match[1].toLowerCase();
-        if (match[2].toLowerCase() === 'slope' && slopes.some(item => item.id === direction)) locations.add(direction);
-        else if (elevations.some(item => item.id === direction)) {
-            locations.add(direction + (match[2].toLowerCase() === 'slope' ? '-slope' : ''));
+    const locations = exteriorLocations(transcript);
+    if (!rooms.length && !locations.size) {
+        for (const element of roofElements) {
+            if (new RegExp('(?:^\\s*|\\broof[ ,:-]+|\\b(?:at|on|inspecting|this is) (?:the )?)' + element.label + 's?\\b', 'i').test(transcript)) {
+                locations.add(element.id);
+            }
         }
-    }
-    if (!rooms.length && !locations.size && /\broof\b/i.test(transcript)) {
-        locations.add(roof.id);
+        if (!locations.size && /\broof\b/i.test(transcript)) locations.add(roof.id);
     }
     return [...rooms, ...[...locations].map(subjectFor)];
 }
 
 function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch = recordedNote?.fieldCaptureBatch, narratedPhoto = false) {
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
+    identifySection(target, transcript);
     const locations = spokenLocations(transcript);
     const item = rememberCaptureSection(!target.lockedSection && !recordedNote?.lockedCaptureSection && locations.length === 1 ? locations[0] : target);
     if (item.waterRoom && !item.lockedSection && !session.activeSection && session.waterRoom !== item.id) {
@@ -1953,15 +2063,16 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
 }
 
 function narratedPhotoLabel(item, transcript) {
-    if (item.waterRoom) {
+    if (item.elevationKey) return [photoLabel(item), elevationObservation(transcript).label].filter(Boolean).join(' · ');
+    if (item.waterRoom || item.room) {
         const subject = waterNarrationSubject(transcript);
-        return waterRoomPhotoLabel(item, waterVisibleSubject(subject, new Set()), subject === 'Overview' ? '' : waterNarrationArea(transcript));
+        if (subject || item.waterRoom) return waterRoomPhotoLabel(item, waterVisibleSubject(subject, new Set()), subject === 'Overview' ? '' : waterNarrationArea(transcript));
     }
     const component = refinementsFor(item)?.slice().sort((a, b) => b.length - a.length)
         .find(subject => new RegExp('\\b' + subject + 's?\\b', 'i').test(transcript));
     const overview = /\boverview\b/i.test(transcript);
     const closeUp = /\bclose[ -]?up\b/i.test(transcript);
-    return [photoLabel(item), overview ? 'Overview' : component, !overview && closeUp ? 'Close-up' : '']
+    return [photoLabel(item), overview ? 'Overview' : component !== item.label && component, !overview && closeUp ? 'Close-up' : '']
         .filter(Boolean).join(' · ');
 }
 
@@ -2074,6 +2185,15 @@ function finishCameraDictation() {
 function saveCameraNarration(shots, segments, target, recordingNote, fullText) {
     const clipText = fullText || segments.map(segment => segment.text).join(' ');
     if (!shots.length) return saveVoiceNote(clipText, target, true, recordingNote);
+    // Queued recordings use serialized target IDs, live captures use references.
+    // Resolve both before assigning individual phrases to shutter times.
+    if (target.pendingLocation) {
+        const before = target.id;
+        identifySection(target, clipText);
+        for (const shot of recordingNote?.cameraShots || []) {
+            if (shot.target === before) shot.target = target.id;
+        }
+    }
     const narrationByShot = new Map();
     for (const segment of segments) {
         const closest = shots.reduce((first, shot) =>
@@ -2106,9 +2226,8 @@ function saveCameraNarration(shots, segments, target, recordingNote, fullText) {
         const parts = narrationByShot.get(shot);
         if (!parts) continue;
         const transcript = parts.join(' ');
-        const selected = typeof shot.target === 'string'
-            ? (shot.lockedSection ? { ...subjectFor(shot.target), lockedSection: true } : subjectFor(shot.target))
-            : shot.target;
+        const selected = typeof shot.target !== 'string' ? shot.target : target.pendingLocation ? target
+            : shot.lockedSection ? { ...subjectFor(shot.target), lockedSection: true } : subjectFor(shot.target);
         const locations = spokenLocations(transcript);
         if (locations.length) location = locations.length === 1 ? locations[0] : undefined;
         saveVoiceNote(transcript, selected === automatic ? location || automatic : selected,
@@ -2267,6 +2386,7 @@ function startVoice(button, status, save, onUnavailable, camera) {
                 if (camera) {
                     camera.backup?.preview?.stop();
                     camera.liveText = [startingText, partialText].filter(Boolean).join(' ');
+                    camera.confirmedText = withStartingText(finalText);
                     refreshVoiceField();
                 } else {
                     setDictationText(ui.voiceText, withStartingText(partialText));
@@ -2662,12 +2782,7 @@ ui.sectionPicker.onchange = () => {
 };
 function startNamedSection(item) {
     try {
-        if (changeCaptureSection(item)) {
-            ui.newSectionDialog.close();
-            void selectShot(item);
-        } else {
-            ui.sectionStatus.textContent = 'Finish saving the current section, then try again.';
-        }
+        nameSection(subjectFor(ui.newSectionDialog.dataset.section), item, true);
     } catch (error) {
         ui.sectionStatus.textContent = error.message;
     }
@@ -2683,6 +2798,19 @@ function showCustomSectionName(open) {
 }
 
 ui.newCaptureSection.onclick = () => {
+    const section = {
+        id: 'section-' + crypto.randomUUID(), label: 'Section ' + ((session.sectionOrder?.length || 0) + 1),
+        section: 'Miscellaneous', pendingLocation: true, lockedSection: true
+    };
+    try {
+        if (changeCaptureSection(section)) void selectShot(section);
+    } catch (error) {
+        ui.captureStatus.textContent = error.message;
+    }
+};
+ui.nameCaptureSection.onclick = () => showSectionNames(session.active);
+function showSectionNames(id) {
+    ui.newSectionDialog.dataset.section = id;
     ui.newSectionChoices.replaceChildren(...locationGroups().map(([name, places]) => {
         const group = document.createElement('section');
         const heading = document.createElement('h3');
@@ -2704,7 +2832,7 @@ ui.newCaptureSection.onclick = () => {
     ui.newSectionName.value = '';
     showCustomSectionName(false);
     ui.newSectionDialog.showModal();
-};
+}
 ui.customSection.onclick = () => showCustomSectionName(ui.newSectionForm.hidden);
 ui.cancelSection.onclick = () => ui.newSectionDialog.close();
 ui.newSectionForm.onsubmit = event => {
@@ -2716,7 +2844,7 @@ ui.newSectionForm.onsubmit = event => {
     }
     const item = items().find(candidate => [candidate.label, photoLabel(candidate)]
         .some(label => label.toLowerCase() === name.toLowerCase()));
-    startNamedSection(item || rememberCaptureSection({ label: name, section: 'Miscellaneous', room: true, waterRoom: session.loss === 'water' }));
+    startNamedSection(item || { label: name, section: 'Miscellaneous', room: true, waterRoom: session.loss === 'water' });
 };
 function prepareLocationClarification(note) {
     clarifyingLocation = true;

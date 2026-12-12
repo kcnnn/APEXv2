@@ -25,7 +25,7 @@ const { chromium } = require('playwright');
             apiCalls.push(input);
             const details = input.location === 'Roof · Front slope'
                 ? { subject: 'Shingle', view: 'Close-up' }
-                : apiCalls.filter(call => call.location === 'Front elevation').length === 1
+                : apiCalls.filter(call => call.location === 'Elevation · Front').length === 1
                     ? { subject: '', view: 'Overview' } : { subject: 'Window', view: 'Close-up' };
             const text = JSON.stringify({ issue: '', ...details });
             return route.fulfill({ json: { output: [{ content: [{ type: 'output_text', text }] }] } });
@@ -101,7 +101,7 @@ const { chromium } = require('playwright');
         });
         const photos = await page.evaluate(() => Object.values(InspectionStore.get().photos));
         assert.deepEqual(photos.map(photo => photo.guidedLabel), [
-            'Front elevation · Overview', 'Front elevation · Window · Close-up', 'Roof · Front slope · Shingle · Close-up'
+            'Elevation · Front · Overview', 'Elevation · Front · Window · Close-up', 'Roof · Front slope · Shingle · Close-up'
         ]);
         assert.equal(transcriptions, 1);
         await context.setOffline(true);
@@ -185,8 +185,9 @@ const { chromium } = require('playwright');
         await context.setOffline(false);
         await page.goto(url + '?apex-update=section-picker');
         await page.getByRole('button', { name: 'New section', exact: true }).click();
-        const dialog = page.getByRole('dialog', { name: 'New section' });
-        assert.equal(await dialog.getByRole('textbox').isVisible(), false);
+        await page.locator('#shutter:enabled').waitFor();
+        assert.equal(await page.locator('#newSectionDialog').isVisible(), false);
+        assert.equal(await page.locator('#nameCaptureSection').isVisible(), true);
         assert.equal(await page.evaluate(() => InspectionStore.get().id), savedRecord);
         await page.locator('#progressText').getByText('5 photos captured').waitFor();
         assert.ok(await page.evaluate(text => Object.values(InspectionStore.get().observations)

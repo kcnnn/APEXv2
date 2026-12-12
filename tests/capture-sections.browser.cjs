@@ -74,26 +74,32 @@ const { chromium } = require('playwright');
         await takePhoto(3);
 
         const newSection = page.getByRole('button', { name: 'New section', exact: true });
-        const sectionDialog = page.getByRole('dialog', { name: 'New section' });
+        const sectionDialog = page.locator('#newSectionDialog');
         const customName = sectionDialog.getByRole('textbox', { name: 'Section name' });
-        await newSection.click();
-        await sectionDialog.waitFor();
-        assert.equal(await customName.isVisible(), false);
-        assert.equal(await page.evaluate(() => document.activeElement.matches('input, textarea, [contenteditable]')), false);
+        const startAndName = async () => {
+            await newSection.click();
+            await page.locator('#shutter:enabled').waitFor();
+            assert.ok(await sectionDialog.isHidden());
+            await page.locator('#nameCaptureSection').click();
+            await sectionDialog.waitFor();
+            assert.equal(await customName.isVisible(), false);
+            assert.equal(await page.evaluate(() => document.activeElement.matches('input, textarea, [contenteditable]')), false);
+        };
+        // The bathroom's speech service is still finishing. The next section
+        // must bring up its own camera and microphone without another tap.
+        await startAndName();
         await sectionDialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
         await sectionDialog.waitFor({ state: 'hidden' });
         assert.equal(await picker.inputValue(), 'water-kitchen');
-        // The bathroom's speech service is still finishing. The new section
-        // must bring up its own camera and microphone without another tap.
         await page.locator('#shutter:enabled').waitFor();
         await narrate('Kitchen cabinets are dry.');
         assert.equal(await liveNote.inputValue(), 'Kitchen cabinets are dry.');
 
-        await newSection.click();
+        await startAndName();
         await sectionDialog.getByRole('button', { name: 'Custom name', exact: true }).click();
         assert.equal(await customName.evaluate(input => document.activeElement === input && !input.hasAttribute('list')), true);
         await customName.fill('Utility closet');
-        await sectionDialog.getByRole('button', { name: 'Start section' }).click();
+        await sectionDialog.locator('#newSectionForm button[type="submit"]').click();
         await sectionDialog.waitFor({ state: 'hidden' });
         await page.locator('#cameraTarget').getByText('Utility closet', { exact: true }).waitFor();
         const closetId = await picker.inputValue();
@@ -165,10 +171,10 @@ const { chromium } = require('playwright');
         await page.getByText('Voice note saved.', { exact: true }).waitFor();
         assert.equal(await picker.inputValue(), 'water-hall-bathroom');
         assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().observations).at(-1).fieldCaptureShot), daughterRoom);
-        await newSection.click();
+        await startAndName();
         await sectionDialog.getByRole('button', { name: 'Custom name', exact: true }).click();
         await customName.fill('Daughter bedroom');
-        await sectionDialog.getByRole('button', { name: 'Start section' }).click();
+        await sectionDialog.locator('#newSectionForm button[type="submit"]').click();
         assert.equal(await picker.inputValue(), daughterRoom);
         assert.equal(await picker.getByRole('option', { name: 'Bedroom · Daughter', exact: true }).count(), 1);
         await page.locator('#shutter:enabled').waitFor();

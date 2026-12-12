@@ -42,10 +42,10 @@ const { chromium } = require('playwright');
                 return route.fulfill({ json: { output_text: '{"issue":""}' } });
             }
             const evidence = JSON.parse(input[0].content[1].text);
-            if (evidence.location === 'Rear elevation') {
+            if (evidence.location === 'Elevation · Rear') {
                 return route.fulfill({ json: { output_text: '{"issue":"","view":"Overview","subject":"","downspoutVisible":false,"downspoutSizeInches":null,"documentedDamage":[]}' } });
             }
-            assert.equal(evidence.location, 'Front elevation');
+            assert.equal(evidence.location, 'Elevation · Front');
             const isDoor = /door/i.test(evidence.inspectorNotes);
             return route.fulfill({ json: { output_text: JSON.stringify({
                 issue: '', view: isDoor ? 'Close-up' : 'Overview', subject: isDoor ? 'Door' : '',
@@ -90,9 +90,9 @@ const { chromium } = require('playwright');
         const [overview, door] = await page.evaluate(() => Object.values(InspectionStore.get().photos).map(photo => ({
             label: photo.label, transcript: InspectionStore.get().observations[photo.fieldCaptureNoteId]?.details
         })));
-        assert.deepEqual(overview, { label: 'Front elevation · Overview', transcript: 'Front elevation. This is the overview.' });
-        assert.deepEqual(door, { label: 'Front elevation · Door', transcript: 'Here is the front door. The door has mechanical damage.' });
-        await page.waitForFunction(() => Object.values(InspectionStore.get().photos).at(-1).guidedLabel === 'Front elevation · Door · Close-up');
+        assert.deepEqual(overview, { label: 'Elevation · Front · Overview', transcript: 'Front elevation. This is the overview.' });
+        assert.deepEqual(door, { label: 'Elevation · Front · Door · Mechanical damage', transcript: 'Here is the front door. The door has mechanical damage.' });
+        await page.waitForFunction(() => Object.values(InspectionStore.get().photos).at(-1).guidedLabel === 'Elevation · Front · Door · Mechanical damage · Close-up');
 
         await page.getByRole('button', { name: 'Open camera' }).click();
         await page.evaluate(() => window.deliverDictation('There is chipped paint.', true));
@@ -104,7 +104,7 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Stop voice note' }).click();
         await page.getByText(/Where were these photos taken/).waitFor({ state: 'hidden' });
         const labels = await page.evaluate(() => Object.values(InspectionStore.get().photos).map(photo => photo.label));
-        assert.deepEqual(labels, ['Front elevation · Overview', 'Front elevation · Door', 'Rear elevation']);
+        assert.deepEqual(labels, ['Elevation · Front · Overview', 'Elevation · Front · Door · Mechanical damage', 'Elevation · Rear']);
         assert.equal(await locationMenu.evaluate(menu => menu.open), false);
         let offlineSegments;
         await page.route('https://api.openai.com/v1/audio/transcriptions', route => {
@@ -140,8 +140,8 @@ const { chromium } = require('playwright');
         await page.waitForFunction(() => {
             const record = InspectionStore.get();
             const [offlineOverview, offlineDoor] = Object.values(record.photos).slice(-2);
-            return offlineOverview?.label === 'Front elevation · Overview' &&
-                offlineDoor?.label === 'Front elevation · Door' &&
+            return offlineOverview?.label === 'Elevation · Front · Overview' &&
+                offlineDoor?.label === 'Elevation · Front · Door' &&
                 record.observations[offlineOverview.fieldCaptureNoteId]?.audioPending === false &&
                 record.observations[offlineDoor.fieldCaptureNoteId]?.details === 'Here is the front door.';
         });

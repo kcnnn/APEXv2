@@ -204,7 +204,9 @@ function groupCaptureAreas(record, root, photoCards, noteCards) {
             const [location, detail] = label.split(' · ');
             if (named.has(shot)) heading.textContent = named.get(shot);
             else if (/^(water|room)-/.test(shot)) heading.textContent = InspectionStore.captureRoomLabel(shot.replace(/^(water|room)-/, '').replaceAll('-', ' '));
-            else if (location === 'Roof' && / slope$/i.test(detail)) heading.textContent = location + ' · ' + detail;
+            else if (section.dataset.section === 'Elevations' && /^(front|right|rear|left)$/.test(shot)) {
+                heading.textContent = 'Elevation · ' + shot[0].toUpperCase() + shot.slice(1);
+            } else if (location === 'Roof' && (/ slope$/i.test(detail) || shot.startsWith('roof-'))) heading.textContent = location + ' · ' + detail;
             else heading.textContent = location;
             const photos = document.createElement('div');
             photos.className = 'review-grid';

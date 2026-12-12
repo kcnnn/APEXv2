@@ -5,13 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
     <link rel="stylesheet" href="apex-ui.css">
-    <link rel="stylesheet" href="inspection-capture.css?v=27">
+    <link rel="stylesheet" href="inspection-capture.css?v=28">
 </head>
 <body>
     <main>
         <header class="app-bar">
             <a href="index.html" class="brand" aria-label="APEX home">APEX</a>
-            <a class="icon grid-icon" href="inspection-workspace.html">Detailed workspace</a>
         </header>
         <div id="appUpdate" role="status" hidden>
             <span id="appUpdateStatus">APEX update ready.</span>
@@ -37,7 +36,7 @@
         </section>
         <section id="capture" hidden>
             <h1 class="screen-reader-only">Field capture</h1>
-            <div class="capture-heading capture-toolbar">
+            <div class="capture-heading capture-toolbar" id="captureToolbar">
                 <strong id="progressText" aria-live="polite"></strong>
                 <div class="section-controls">
                     <button id="newCaptureSection" class="icon plus-icon" type="button" title="New section"><span>New section</span></button>
@@ -52,7 +51,10 @@
                         <button id="closeCamera" type="button"><span class="screen-reader-only">Close camera</span></button>
                     </div>
                     <div class="camera-actions">
-                        <strong id="cameraTarget"></strong>
+                        <div id="sectionHeading">
+                            <strong id="cameraTarget"></strong>
+                            <button id="nameCaptureSection" type="button" hidden>Say or tap to name section</button>
+                        </div>
                         <button id="openCamera" class="primary icon camera-icon" type="button">Open camera</button>
                         <div id="shutterActions" class="shutter-actions" hidden>
                             <img id="retakeReference" alt="Original photo" hidden>
@@ -151,19 +153,13 @@
                 <button id="undoDeletion" type="button">Undo</button>
             </div>
         </section>
-        <details id="settings">
-            <summary class="icon settings-icon">Background review settings</summary>
-            <p>When you’re online with an OpenAI key configured, APEX sends section notes, photos and voice recordings to OpenAI for live transcription, photo checks and reminders about missing evidence.</p>
-            <a href="api-setup.html?return=inspection-capture.html">Configure OpenAI</a>
-            <p id="offlineStatus" role="status"></p>
-        </details>
         <dialog id="newSectionDialog" aria-labelledby="newSectionTitle">
-            <h2 id="newSectionTitle">New section</h2>
+            <h2 id="newSectionTitle">Name section</h2>
             <div id="newSectionChoices"></div>
             <form id="newSectionForm" hidden>
                 <label for="newSectionName">Section name</label>
                 <input id="newSectionName" placeholder="Office, back porch, detached garage…" maxlength="80" autocomplete="off" enterkeyhint="done" required>
-                <button class="primary" type="submit">Start section</button>
+                <button class="primary" type="submit">Save name</button>
             </form>
             <p id="sectionStatus" role="status"></p>
             <div class="section-controls">
@@ -202,8 +198,8 @@
             </form>
         </dialog>
     </main>
-    <script src="inspection-store.js?v=18"></script>
+    <script src="inspection-store.js?v=19"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=52"></script>
+    <script type="module" src="inspection-capture.js?v=53"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

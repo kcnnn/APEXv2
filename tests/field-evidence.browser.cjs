@@ -33,8 +33,8 @@ const { chromium } = require('playwright');
             if (instructions.startsWith('Look only for an identifiable downspout')) {
                 focusedChecks++;
                 const lastLocation = requests.at(-1).location;
-                if (lastLocation === 'Right elevation') assert.equal(input[0].content.length, 3);
-                const visual = lastLocation === 'Right elevation';
+                if (lastLocation === 'Elevation · Right') assert.equal(input[0].content.length, 3);
+                const visual = lastLocation === 'Elevation · Right';
                 const text = JSON.stringify({
                     downspoutVisible: visual,
                     evidence: visual ? 'An elbow connects to a vertical drainpipe.' : ''
@@ -50,7 +50,7 @@ const { chromium } = require('playwright');
             const evidence = JSON.parse(input[0].content[1].text);
             requests.push(evidence);
             elevationImageCounts.push(input[0].content.filter(block => block.type === 'input_image').length);
-            const doorDetail = ['Right elevation', 'Left elevation'].includes(evidence.location);
+            const doorDetail = ['Elevation · Right', 'Elevation · Left'].includes(evidence.location);
             const text = JSON.stringify({
                 issue: '', view: doorDetail ? 'Detail' : 'Close-up', subject: doorDetail ? 'Door' : 'Downspout',
                 downspoutVisible: !doorDetail,
@@ -96,19 +96,21 @@ const { chromium } = require('playwright');
         await shutter.click();
         await page.waitForFunction(() => Object.values(InspectionStore.get().notes)
             .some(check => check?.documentedDamage?.length && check.subjectId === 'front'));
+        assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos)
+            .find(photo => photo.fieldCaptureTask === 'damage').label), 'Elevation · Front · Door · Mechanical damage at bottom right corner');
         await damage.waitFor({ state: 'hidden' });
         await measurement.click();
         await page.locator('#cameraPanel').waitFor({ state: 'visible' });
         await shutter.click();
         await page.waitForFunction(() => Object.values(InspectionStore.get().photos)
-            .some(photo => photo.guidedLabel === 'Front elevation · 2.5-inch downspout · Measurement'));
+            .some(photo => photo.guidedLabel === 'Elevation · Front · 2.5-inch downspout · Measurement'));
         await measurement.waitFor({ state: 'hidden' });
         await page.getByText('Downspout measurement recorded', { exact: true }).waitFor();
-        assert.ok(requests.some(request => request.location === 'Right elevation' && !request.inspectorNotes));
+        assert.ok(requests.some(request => request.location === 'Elevation · Right' && !request.inspectorNotes));
         assert.ok(requests.some(request => request.capturePurpose === 'damage' && request.inspectorNotes.includes(transcript)));
         await page.getByRole('button', { name: 'Review', exact: true }).click();
-        await page.getByRole('button', { name: /Right elevation · Take a close-up of the downspout/ }).waitFor();
-        assert.equal(await page.getByRole('button', { name: /Front elevation · Take a close-up of the downspout/ }).count(), 0);
+        await page.getByRole('button', { name: /Elevation · Right · Take a close-up of the downspout/ }).waitFor();
+        assert.equal(await page.getByRole('button', { name: /Elevation · Front · Take a close-up of the downspout/ }).count(), 0);
         await page.getByRole('button', { name: 'Back to capture' }).click();
         await page.locator('#photoLocations > summary').click();
         await page.getByRole('button', { name: 'Left elevation', exact: true }).click();
@@ -131,7 +133,7 @@ const { chromium } = require('playwright');
         });
         await measurement.waitFor();
         assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos).at(-1).label),
-            'Left elevation · Downspout');
+            'Elevation · Left · Downspout');
 
         // A later review finds no readable scale on the initially accepted front shot.
         await page.evaluate(() => {
@@ -142,7 +144,7 @@ const { chromium } = require('playwright');
             InspectionStore.note(key, { ...record.notes[key], version: 0 });
         });
         await page.getByRole('button', { name: 'Review', exact: true }).click();
-        await page.getByRole('button', { name: /Front elevation · Take a close-up of the downspout/ }).waitFor();
+        await page.getByRole('button', { name: /Elevation · Front · Take a close-up of the downspout/ }).waitFor();
         assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos)
             .some(photo => photo.guidedLabel?.includes('2.5-inch downspout'))), false);
 
@@ -153,7 +155,7 @@ const { chromium } = require('playwright');
             const key = 'fieldPhotoReview:' + photo.revision;
             InspectionStore.note(key, { ...record.notes[key], downspoutSizeInches: 3, version: 0 });
             InspectionStore.labelGuidedPhotos(record.id, [{
-                id: photo.id, revision: photo.revision, label: 'Front elevation · 3-inch downspout · Measurement'
+                id: photo.id, revision: photo.revision, label: 'Elevation · Front · 3-inch downspout · Measurement'
             }]);
         });
         rejectNext = true;
@@ -163,7 +165,7 @@ const { chromium } = require('playwright');
             const photo = Object.values(record.photos).find(photo => photo.fieldCaptureTask === 'measurement' &&
                 photo.fieldCaptureShot === 'front');
             const check = record.notes['fieldPhotoReview:' + photo.revision];
-            return check.failed && check.downspoutSizeInches === null && photo.guidedLabel === 'Front elevation · Downspout';
+            return check.failed && check.downspoutSizeInches === null && photo.guidedLabel === 'Elevation · Front · Downspout';
         });
         console.log('Saved dictation, visually detected downspouts, damage prompts, and verified measurement passed.');
     } finally {

@@ -25,11 +25,18 @@ const { chromium } = require('playwright');
             await page.locator('#typeOpeningNote').tap();
             await page.locator('#openingText').fill(text);
             await page.locator('#openingFallback button').tap();
-            await page.getByRole('button', { name: 'New section', exact: true }).tap();
             return page;
         };
-        const checkPlaces = labels => {
-            for (const place of ['Kitchen', 'Bathroom', 'Front elevation']) {
+        const beginManual = async page => {
+            await page.getByRole('button', { name: 'New section', exact: true }).tap();
+            await page.locator('#shutter:enabled').waitFor();
+            assert.ok(await page.locator('#newSectionDialog').isHidden());
+            await page.locator('#nameCaptureSection').tap();
+            await page.locator('#newSectionDialog').waitFor();
+        };
+        const elevation = 'Elevation · Front';
+        const checkPlaces = (labels, frontLabel = elevation) => {
+            for (const place of ['Kitchen', 'Bathroom', frontLabel]) {
                 assert.equal(labels.filter(label => label === place).length, 1, place + ' should be a single location');
             }
             assert.deepEqual(labels.filter(label =>
@@ -37,14 +44,15 @@ const { chromium } = require('playwright');
         };
         const checkPhotoLocations = async page => {
             checkPlaces(await page.locator('#subjects button[data-shot]').evaluateAll(
-                buttons => buttons.map(button => button.firstChild.textContent)));
+                buttons => buttons.map(button => button.firstChild.textContent)), 'Front elevation');
         };
         const page = await start('I am inspecting reported hail damage.');
-        const dialog = page.getByRole('dialog', { name: 'New section' });
+        await checkPhotoLocations(page);
+        await beginManual(page);
+        const dialog = page.locator('#newSectionDialog');
         const choices = await dialog.locator('#newSectionChoices button').allTextContents();
         checkPlaces(choices);
         assert.ok(choices.includes('Roof · Front slope'));
-        await checkPhotoLocations(page);
         await dialog.getByRole('button', { name: 'Kitchen', exact: true }).tap();
 
         const kitchen = 'This window faces the front elevation.';
@@ -70,8 +78,8 @@ const { chromium } = require('playwright');
         await save(kitchen, 1);
         assert.deepEqual(await notes.allTextContents(), [kitchen]);
         assert.doesNotMatch(await page.locator('#fieldFollowups').textContent(), /moisture meter/i);
-        await page.getByRole('button', { name: 'New section', exact: true }).tap();
-        await dialog.getByRole('button', { name: 'Front elevation', exact: true }).tap();
+        await beginManual(page);
+        await dialog.getByRole('button', { name: elevation, exact: true }).tap();
         await save(front, 2);
         assert.deepEqual(await notes.allTextContents(), [front]);
         await page.locator('#fieldFollowups').getByText(/downspout.*tape measure/i).waitFor();
@@ -84,7 +92,7 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Review', exact: true }).tap();
         assert.doesNotMatch(await page.locator('#reviewFollowups').textContent(), /moisture meter/i);
         const gallery = page.locator('#reviewThumbnails');
-        for (const place of ['Kitchen', 'Front elevation']) {
+        for (const place of ['Kitchen', elevation]) {
             const section = gallery.locator('section').filter({ has: page.getByRole('heading', { name: place, exact: true }) });
             assert.equal(await section.locator('img').count(), 1);
         }
@@ -93,7 +101,7 @@ const { chromium } = require('playwright');
         checkPlaces(await page.locator('#reviewPhotoLocation option').allTextContents());
         await page.locator('#reviewPhotoDialog').getByRole('button', { name: 'Close', exact: true }).tap();
         await page.locator('#backButton').tap();
-        await page.locator('#newCaptureSection').tap();
+        await beginManual(page);
         await dialog.getByRole('button', { name: 'Roof · Front slope', exact: true }).tap();
         await save('The shingle has no visible damage.', 3);
         assert.deepEqual(await notes.allTextContents(), ['The shingle has no visible damage.']);
@@ -104,7 +112,7 @@ const { chromium } = require('playwright');
         await gallery.getByRole('heading', { name: 'Roof · Front slope', exact: true }).waitFor();
         await page.locator('#reviewNoteList').getByRole('heading', { name: 'Roof · Front slope', exact: true }).waitFor();
         await page.goto(new URL('inspection-review.html', url).href);
-        for (const [id, label] of [[kitchenId, 'Kitchen'], ['front', 'Front elevation'], ['front-slope', 'Roof · Front slope']]) {
+        for (const [id, label] of [[kitchenId, 'Kitchen'], ['front', elevation], ['front-slope', 'Roof · Front slope']]) {
             const area = page.locator('[data-capture-area="' + id + '"]');
             assert.equal(await area.locator(':scope > h3').textContent(), label);
             assert.equal(await area.locator('.review-photo').count(), 1);
@@ -113,20 +121,23 @@ const { chromium } = require('playwright');
         await page.close();
 
         const water = await start('I am inspecting a water loss.');
-        checkPlaces(await water.locator('#newSectionChoices button').allTextContents());
         await checkPhotoLocations(water);
+        await beginManual(water);
+        checkPlaces(await water.locator('#newSectionChoices button').allTextContents());
         await water.setViewportSize({ width: 720, height: 350 });
         assert.equal(await water.locator('#newSectionDialog').evaluate(dialog =>
             dialog.scrollHeight <= dialog.clientHeight), true, 'Keep section actions visible in landscape');
+        const pending = await water.locator('#sectionPicker').inputValue();
+        await water.locator('#cancelSection').tap();
+        assert.equal(await water.locator('#sectionPicker').inputValue(), pending);
+        assert.ok(await water.locator('#shutter').isVisible());
         await water.close();
 
         const mixed = await start('I am inspecting hail damage at the front elevation and in the kitchen.');
-        await mixed.locator('#cancelSection').tap();
         assert.equal(await mixed.locator('#sectionPicker').inputValue(), 'auto');
         await mixed.close();
 
         const interior = await start('I am inspecting smoke damage in the hall bathroom.');
-        await interior.locator('#cancelSection').tap();
         assert.equal(await interior.locator('#sectionPicker option:checked').textContent(), 'Bathroom · Hall');
         await interior.locator('#typeVoiceNote').tap();
         await interior.locator('#voiceText').fill('Soot on the ceiling.');

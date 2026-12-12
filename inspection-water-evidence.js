@@ -1,13 +1,18 @@
 const roomNames = ['Bathroom', 'Primary bathroom', 'Hall bathroom', 'Guest bathroom', 'Upstairs bathroom',
-    'Downstairs bathroom', 'Kitchen', 'Laundry room', 'Living room', 'Bedroom'];
+    'Downstairs bathroom', 'Kitchen', 'Laundry room', 'Living room', 'Bedroom', 'Hallway', 'Dining room',
+    'Family room', 'Office', 'Garage', 'Basement', 'Utility room', 'Attic', 'Foyer'];
 
 export const waterRooms = roomNames.map(label => ({
     id: 'water-' + label.toLowerCase().replaceAll(' ', '-'), label, section: 'Miscellaneous', waterRoom: true
 }));
 
 export function spokenWaterRoomNames(text) {
-    const pattern = /\b(?:(?:primary|master|hall|guest|upstairs|downstairs|(?:daughter|son|child|kid)s?|[\p{L}][\p{L}-]*['’]s)\s+)?(?:bath\s?room|kitchen|laundry room|living room|bedroom)\b(?:\s+(?:number\s+)?\d+\b)?/giu;
-    return [...text.matchAll(pattern)].map(([name]) => name.replace(/\s+(?:number\s+)(\d+)$/i, ' $1'));
+    const numbers = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+    const pattern = /\b(?:(?:primary|master|hall|guest|upstairs|downstairs|(?:daughter|son|child|kid)s?|[\p{L}][\p{L}-]*['’]s)\s+)?(?:bath\s?room|kitchen|laundry room|living room|bedroom|hallway|dining room|family room|office|garage(?! door)|basement|utility room|attic|foyer)\b(?:\s+(?:number\s+)?(?:\d+|one|two|three|four|five)\b)?/giu;
+    return [...text.matchAll(pattern)].filter(match =>
+        !/\b(?:not|rather than|beside|next to|across from|looking into|outside of)\s+(?:the\s+)?$/i.test(text.slice(0, match.index)))
+        .map(([name]) => name.replace(/\s+(?:number\s+)?(\d+|one|two|three|four|five)$/i, (_, n) =>
+            ' ' + (numbers[n.toLowerCase()] || n)));
 }
 
 const tasks = [
