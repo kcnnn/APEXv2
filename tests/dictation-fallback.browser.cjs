@@ -10,8 +10,20 @@ const { chromium } = require('playwright');
         const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
         await page.addInitScript(() => {
             window.speechFailure = 'not-allowed';
+            window.MediaRecorder = class extends window.MediaRecorder {
+                start() {
+                    super.start();
+                    window.cameraAudioStarted = true;
+                    window.microphoneTracks = this.stream.getAudioTracks();
+                }
+            };
             window.SpeechRecognition = class {
                 start() {
+                    if (window.speechFailure === 'empty-on-stop') {
+                        window.endEmptySpeech = () => this.onend();
+                        this.onstart();
+                        return;
+                    }
                     if (window.speechFailure === 'partial') {
                         const interim = Object.assign([{ transcript: 'Door has a dent.' }], { isFinal: false });
                         this.onresult({ resultIndex: 0, results: [interim] });
@@ -20,6 +32,7 @@ const { chromium } = require('playwright');
                     }
                     this.onend();
                 }
+                stop() { this.onend(); }
             };
         });
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
@@ -76,6 +89,43 @@ const { chromium } = require('playwright');
         await page.waitForFunction(() => Object.values(InspectionStore.get().observations)
             .filter(note => note.audioKey && note.details.includes('aluminum and painted')).length === 2);
         assert.equal(transcriptions, 2);
+
+        // The browser returns no words when the user pauses with the camera open.
+        await page.reload();
+        await page.evaluate(() => { window.speechFailure = 'empty-on-stop'; });
+        await page.getByRole('button', { name: 'Open camera' }).tap();
+        await page.getByText('Listening…', { exact: true }).waitFor();
+        await page.waitForFunction(() => window.cameraAudioStarted);
+        await page.getByRole('button', { name: 'Take photo', exact: true }).tap();
+        await page.locator('#progressText').getByText('1 photo captured', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+        await page.getByText('Voice note transcribed and saved.').waitFor();
+        await page.locator('#cameraPanel').waitFor();
+        assert.equal(await page.evaluate(() => window.microphoneTracks.every(track => track.readyState === 'ended')), true);
+        const photoAudio = await page.evaluate(async () => {
+            const record = InspectionStore.get();
+            const photo = Object.values(record.photos)[0];
+            const note = record.observations[photo.fieldCaptureNoteId];
+            const audio = note?.audioKey && await InspectionStore.readStoredAsset(note.audioKey);
+            return audio instanceof Blob && audio.size > 0 && note.details.includes('aluminum and painted');
+        });
+        assert.equal(photoAudio, true);
+        assert.equal(transcriptions, 3);
+
+        await page.evaluate(() => { window.cameraAudioStarted = false; });
+        await start.tap();
+        await page.waitForFunction(() => window.cameraAudioStarted);
+        await page.evaluate(() => {
+            window.endEmptySpeech();
+            window.endEmptySpeech();
+            window.endEmptySpeech();
+        });
+        await page.getByText(/Recording audio\. Transcription will run/).waitFor();
+        assert.equal(await page.evaluate(() => window.microphoneTracks.some(track => track.readyState === 'live')), true);
+        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+        await page.getByText('Voice note transcribed and saved.').waitFor();
+        assert.equal(await page.evaluate(() => window.microphoneTracks.every(track => track.readyState === 'ended')), true);
+        assert.equal(transcriptions, 4);
         console.log('Microphone denial is distinguished from a speech-service failure, and local recording works.');
     } finally {
         await browser.close();
