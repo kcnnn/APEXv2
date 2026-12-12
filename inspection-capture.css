@@ -390,13 +390,31 @@ summary::-webkit-details-marker { display: none; }
 #fieldFollowups ul, #reviewFollowups ul, #exceptions { margin: 0; gap: 0; }
 #fieldFollowups li, #reviewFollowups li, #exceptions li { line-height: 1.4; }
 #fieldFollowups li + li, #reviewFollowups li + li, #exceptions li + li { border-top: 1px solid var(--line); }
-#fieldFollowups button, #reviewFollowups button, #exceptions button:first-child {
+#fieldFollowups button, #reviewFollowups button:first-child, #exceptions button:first-child {
     color: var(--active);
     font-weight: 550;
     line-height: 1.35;
     padding: .75rem 0;
 }
-#fieldFollowups button::after, #reviewFollowups button::after { content: "›"; font-size: 1.35rem; margin-left: auto; }
+#fieldFollowups button::after { content: "›"; font-size: 1.35rem; margin-left: auto; }
+#reviewFollowups li, #ignoredFollowups li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .6rem;
+    align-items: center;
+    overflow-wrap: anywhere;
+}
+#reviewFollowups .reminder-action, #ignoredFollowups .reminder-action {
+    background: var(--canvas);
+    color: var(--quiet);
+    min-height: 44px;
+    font-size: .9rem;
+    padding-inline: .65rem;
+}
+#ignoredFollowups { margin-top: .75rem; color: var(--quiet); font-size: .93rem; }
+#ignoredFollowups summary { padding-block: .8rem; font-weight: 550; }
+#ignoredFollowups ul { background: var(--surface); border-radius: var(--radius); padding: .7rem 1rem; margin: 0; }
+#ignoredFollowups li { min-height: 48px; line-height: 1.35; }
 #measureDownspout, #photoLocationPrompt { margin: .5rem 0; }
 #photoCheckStatus span:not(:empty) { display: block; font-size: .9rem; }
 #photoCheckStatus a, #setupReview { display: inline-flex; align-items: center; min-height: 44px; }
@@ -531,13 +549,15 @@ dialog .capture-heading button, #newSectionChoices button, #newSectionDialog .se
 #reviewPhotoImage:not([src]) { display: none; }
 .review-photo-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: .75rem;
+    gap: .55rem;
     margin: .85rem 0 1rem;
 }
-#reviewPhotoIssue { margin: 0; font-size: .95rem; line-height: 1.3; color: #92470b; font-weight: 550; }
-#retakePhoto { flex: none; margin-left: auto; }
-#reviewPhotoIssue:empty + #retakePhoto { width: 100%; background: var(--canvas); color: var(--active); }
+#reviewPhotoIssue { width: 100%; margin: 0; font-size: .95rem; line-height: 1.3; color: #92470b; font-weight: 550; }
+#ignorePhotoWarning, #retakePhoto { flex: 1 0 auto; padding-inline: .65rem; }
+#ignorePhotoWarning { background: var(--canvas); color: var(--ink); }
+#reviewPhotoIssue:empty ~ #retakePhoto { background: var(--canvas); color: var(--active); }
 #reviewPhotoLocation { margin-top: .55rem; }
 .detail-row button { flex: none; }
 #newSectionDialog { width: min(calc(100% - 1.5rem), 25rem); }
@@ -581,7 +601,7 @@ dialog .capture-heading button, #newSectionChoices button, #newSectionDialog .se
     #reviewPhotoDialog > * { grid-column: 1 / -1; }
     #reviewPhotoDialog #reviewPhotoImage { grid-column: 1; margin-bottom: .7rem; }
     #reviewPhotoDialog .review-photo-actions { grid-column: 2; flex-direction: column; align-self: center; }
-    #retakePhoto { width: 100%; }
+    #ignorePhotoWarning, #retakePhoto { width: 100%; }
     main { max-width: 55rem; }
 }
 

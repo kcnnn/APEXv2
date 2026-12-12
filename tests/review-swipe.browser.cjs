@@ -31,11 +31,12 @@ const { chromium } = require('playwright');
                     guidedLabel: room + ' · ' + (index ? id[0].toUpperCase() + id.slice(1) : 'Overview'),
                     guidedLabelEdited: true,
                     ...(index ? { fieldCaptureNoteId: note } : {}),
-                    qualityWarning: id === 'sink' ? 'May be blurry. Hold steady and retake.' : ''
+                    qualityWarning: id === 'sink' ? 'May be blurry. Hold steady and retake.'
+                        : id === 'door' ? 'Very dark. Try more light.' : ''
                 });
                 if (!saved) throw new Error('Unable to save ' + id);
                 const { revision } = InspectionStore.get().photos[id];
-                const issue = index <= 1 ? 'Photo appears blurry' : id === 'door' ? 'Photo may show a different subject' : '';
+                const issue = index <= 1 ? 'Photo appears blurry' : '';
                 InspectionStore.note('fieldPhotoReview:' + revision, { subjectId, issue });
             }
             return InspectionStore.get();

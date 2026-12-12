@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
     <link rel="stylesheet" href="apex-ui.css">
-    <link rel="stylesheet" href="inspection-capture.css?v=31">
+    <link rel="stylesheet" href="inspection-capture.css?v=32">
 </head>
 <body>
     <main>
@@ -146,6 +146,11 @@
                 <button id="retryReview" type="button" hidden>Retry photo checks</button>
                 <a id="setupReview" href="api-setup.html?return=inspection-capture.html" hidden>Set up photo checks</a>
             </section>
+            <details id="ignoredFollowups" hidden>
+                <summary>Ignored reminders</summary>
+                <ul></ul>
+            </details>
+            <p id="reminderStatus" role="status"></p>
             <section class="review-photos" aria-labelledby="reviewPhotosTitle">
                 <h2 id="reviewPhotosTitle" class="screen-reader-only">Photos</h2>
                 <div id="reviewThumbnails"></div>
@@ -186,6 +191,7 @@
             <img id="reviewPhotoImage" alt="">
             <div class="review-photo-actions">
                 <p id="reviewPhotoIssue"></p>
+                <button id="ignorePhotoWarning" type="button" hidden>Ignore</button>
                 <button id="retakePhoto" type="button" class="primary icon camera-icon">Retake</button>
                 <button id="deleteBlurryPhoto" type="button" class="icon trash-icon" aria-label="Delete blurry photo" title="Delete blurry photo" hidden></button>
             </div>
@@ -206,8 +212,8 @@
             </form>
         </dialog>
     </main>
-    <script src="inspection-store.js?v=22"></script>
+    <script src="inspection-store.js?v=23"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=58"></script>
+    <script type="module" src="inspection-capture.js?v=59"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

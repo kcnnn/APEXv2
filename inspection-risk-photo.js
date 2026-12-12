@@ -25,7 +25,7 @@ export async function photoReviewImage(store, photo, maxSide = 1280) {
 }
 
 const riskIssues = [
-    '', 'Photo appears blurry', 'Photo may show a different subject',
+    '', 'Photo appears blurry',
     'Risk photo needs a wider view of the insured property.',
     'Risk photo is too dark or overexposed.',
     'Risk photo is obstructed.'
@@ -71,7 +71,7 @@ export async function checkRiskPhoto(recordId) {
             if (!response.ok) throw new Error('Risk photo review unavailable');
             const result = await response.json();
             const output = result.output?.flatMap(item => item.content || []).find(item => item.type === 'output_text');
-            const { issue } = JSON.parse(output?.text || result.output_text);
+            const issue = store.normalizePhotoIssue(JSON.parse(output?.text || result.output_text).issue);
             if (!riskIssues.includes(issue)) throw new Error('Unexpected Risk review result');
             if (current()) store.note(key, { issue, subjectId: 'risk', version: riskCheckVersion });
         } catch {

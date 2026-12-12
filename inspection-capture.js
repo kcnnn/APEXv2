@@ -1,12 +1,12 @@
 import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=5';
 import { recordingSegments, matchNarration } from './inspection-narration.js';
 import { enableSwipeDelete } from './inspection-review-swipe.js';
-import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, needsTrimCheck, verifiedTrim, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterNarrationCue, narratedCabinet, waterPhotoIntent, waterFollowups } from './inspection-water-evidence.js?v=15';
+import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, needsTrimCheck, verifiedTrim, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterNarrationCue, narratedCabinet, waterPhotoIntent, waterFollowups } from './inspection-water-evidence.js?v=16';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
-import { photoReviewImage } from './inspection-risk-photo.js?v=4';
+import { photoReviewImage } from './inspection-risk-photo.js?v=5';
 import { elevationObservation, elevationSubjects, exteriorLocations } from './inspection-section-labels.js';
 
 const store = window.InspectionStore;
@@ -648,6 +648,21 @@ function showCameraPrompt(tasks, photos, record) {
     ui.cameraFollowup.onclick = next ? () => selectShot(next.item, undefined, next) : null;
 }
 
+// Keep the adjuster's decisions separate from AI checks. They can be
+// reversed and never count as a verified photo or a measurement.
+const reminderKey = task => 'ignoredFollowup:' + JSON.stringify([task.item.id, task.kind, task.target || '']);
+
+function toggleReminder(task, restore) {
+    try {
+        if (store.get().id !== recordId) throw new Error('The active inspection changed.');
+        store.note(reminderKey(task), restore ? undefined : true);
+        ui.reminderStatus.textContent = '';
+        renderFieldEvidence();
+    } catch (error) {
+        ui.reminderStatus.textContent = error.message;
+    }
+}
+
 function renderFieldEvidence() {
     const record = store.get();
     const item = activeItem();
@@ -668,32 +683,44 @@ function renderFieldEvidence() {
     const photos = fieldPhotos(false, record);
     renderSectionPrompt(item, photos, record);
     const renderTasks = (container, tasks) => {
+        const restoring = container === ui.ignoredFollowups;
         // A stream of speech updates must not replace the button under a tap.
-        const signature = JSON.stringify([opening || savingSingle, ...tasks.map(task => [task.item.id, task.kind, task.text])]);
+        const signature = JSON.stringify([opening || savingSingle, ...tasks.map(task => [reminderKey(task), task.item.label, task.text])]);
         if (container.dataset.tasks === signature) return;
         container.dataset.tasks = signature;
         container.hidden = !tasks.length;
+        if (restoring && !tasks.length) container.open = false;
         container.querySelector('ul').replaceChildren(...tasks.map(task => {
             const li = document.createElement('li');
-            const text = container === ui.reviewFollowups || task.item.waterRoom ? photoLabel(task.item) + ' · ' + task.text : task.text;
-            if (task.kind === 'note') {
-                li.textContent = text;
-                return li;
+            const text = container !== ui.fieldFollowups || task.item.waterRoom ? photoLabel(task.item) + ' · ' + task.text : task.text;
+            const clickable = !restoring && task.kind !== 'note';
+            const label = document.createElement(clickable ? 'button' : 'span');
+            label.textContent = text;
+            if (clickable) {
+                label.type = 'button';
+                label.disabled = opening || savingSingle;
+                label.onclick = () => selectShot(task.item, undefined, task);
             }
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = text;
-            button.disabled = opening || savingSingle;
-            button.onclick = () => selectShot(task.item, undefined, task);
-            li.append(button);
+            li.append(label);
+            if (container !== ui.fieldFollowups) {
+                const action = document.createElement('button');
+                action.type = 'button';
+                action.className = 'reminder-action';
+                action.textContent = restoring ? 'Restore' : 'Ignore';
+                action.setAttribute('aria-description', text);
+                action.onclick = () => toggleReminder(task, restoring);
+                li.append(action);
+            }
             return li;
         }));
     };
     renderPhotoCheckStatus(record, photos, evidenceItem);
     const tasks = evidenceItem === automatic || evidenceItem.pendingLocation ? [] : fieldFollowups(evidenceItem, record, photos).filter(task =>
         !(stream && activeFollowup?.text === task.text));
-    renderTasks(ui.fieldFollowups, tasks);
-    showCameraPrompt(tasks, photos, record);
+    const pending = task => !record.notes[reminderKey(task)];
+    const activeTasks = tasks.filter(pending);
+    renderTasks(ui.fieldFollowups, activeTasks);
+    showCameraPrompt(activeTasks, photos, record);
     const downspout = evidenceItem.elevationKey ? elevationDownspoutEvidence(evidenceItem, record, photos) : null;
     ui.measureDownspout.dataset.location = evidenceItem.id;
     ui.measureDownspout.hidden = !downspout?.usable.length || downspout.visible || downspout.measured ||
@@ -721,8 +748,9 @@ function renderFieldEvidence() {
             ui.reviewAssignRoomButton.textContent = 'Assign ' + unlocated.length + ' photos';
             ui.reviewAssignRoomButton.disabled = !ui.reviewRoomChoice.value;
         }
-        renderTasks(ui.reviewFollowups, items()
-            .flatMap(subject => fieldFollowups(subject, record, photos)));
+        const reminders = items().flatMap(subject => fieldFollowups(subject, record, photos));
+        renderTasks(ui.reviewFollowups, reminders.filter(pending));
+        renderTasks(ui.ignoredFollowups, reminders.filter(task => !pending(task)));
         renderReviewNotes();
         updateReviewAttention();
     }
@@ -766,9 +794,10 @@ function reviewPhotos(record) {
         const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (check?.subjectId === subject ? check.issue : '');
         const replaced = retaken.has(photo.id);
         const active = !replaced && subject !== risk.id;
+        const ignored = active && issue && record.notes[store.warningKey(photo.id, photo, issue)];
         const unchecked = active && (subject !== automatic.id || locatesWaterRoom(automatic)) &&
             (check?.subjectId !== subject || check.failed || check.version !== photoCheckVersion(subjectFor(subject)));
-        return { ...photo, number, replaced, issue: active ? issue : '', unchecked };
+        return { ...photo, number, replaced, issue: active && !ignored ? issue : '', ignoredIssue: ignored ? issue : '', unchecked };
     });
 }
 
@@ -962,6 +991,23 @@ function reviewNumber(photo) {
 function showReviewIssue(photo) {
     ui.reviewPhotoNumber.textContent = reviewNumber(photo);
     ui.reviewPhotoIssue.textContent = photo.issue || '';
+    ui.ignorePhotoWarning.hidden = !photo.issue && !photo.ignoredIssue;
+    ui.ignorePhotoWarning.textContent = photo.ignoredIssue ? 'Restore warning' : 'Ignore';
+    ui.ignorePhotoWarning.onclick = () => {
+        try {
+            const record = store.get();
+            const current = reviewPhotos(record).find(entry => entry.id === openedReviewPhoto);
+            if (record.id !== recordId || current?.id !== photo.id || current.revision !== photo.revision ||
+                current.issue !== photo.issue || current.ignoredIssue !== photo.ignoredIssue) {
+                throw new Error('This photo changed. Reopen it to review the current warning.');
+            }
+            store.note(store.warningKey(photo.id, photo, photo.issue || photo.ignoredIssue), photo.ignoredIssue ? undefined : true);
+            ui.reviewPhotoStatus.textContent = photo.ignoredIssue ? 'Warning restored.' : 'Warning ignored.';
+            renderPhotoReview();
+        } catch (error) {
+            ui.reviewPhotoStatus.textContent = error.message;
+        }
+    };
     ui.retakePhoto.hidden = photo.replaced || photo.fieldCaptureShot === risk.id;
     ui.deleteBlurryPhoto.hidden = !isBlurry(photo);
     ui.deleteBlurryPhoto.onclick = () => deleteBlurryPhoto(photo.id, photo.revision);
@@ -1469,7 +1515,7 @@ function photoContext(record, photo, item) {
     }).map(note => note.details || '').filter(Boolean).join('\n').slice(-2500);
 }
 
-const photoIssueValues = ['', 'Photo appears blurry', 'Photo may show a different subject'];
+const photoIssueValues = ['', 'Photo appears blurry'];
 
 function readPhotoCheck(result) {
     const output = result.output?.flatMap(item => item.content || []).find(item => item.type === 'output_text');
@@ -1639,9 +1685,9 @@ async function checkPhoto(item, photo, context, cachedTrimCandidate) {
             payload: {
                 model: 'gpt-4.1', max_tokens: 600, text: photoCheckFormat(allowedSubjects, reviewWater, locateRoom),
                 system: 'Review one property inspection photo. ' + (locateRoom
-                    ? 'The room is unknown. Use the photo alone for visibleRoom, including fixtures in the background of an overview. A clearly visible toilet or bathtub indicates water-bathroom. A range with kitchen counters suggests water-kitchen. Require distinctive visual evidence. A sink, cabinet, door, flooring, trim or blank wall alone is insufficient. Never guess the occupant, room number or direction. For an exterior, roof, unclear image or conflicting cues, leave visibleRoom empty. An unknown room is not a subject mismatch. '
+                    ? 'The room is unknown. Use the photo alone for visibleRoom, including fixtures in the background of an overview. A clearly visible toilet or bathtub indicates water-bathroom. A range with kitchen counters suggests water-kitchen. Require distinctive visual evidence. A sink, cabinet, door, flooring, trim or blank wall alone is insufficient. Never guess the occupant, room number or direction. For an exterior, roof, unclear image or conflicting cues, leave visibleRoom empty. '
                     : 'The location was supplied by the adjuster; never infer a different location from an image. ') +
-                    'Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. For elevation photos, the first image is the entire photo. Additional images are enlarged left and right edge crops of that exact photo. Follow both wall edges from the eaves to the ground to find painted or partly obscured drainpipes and elbows. Distinguish them from corner trim, conduit, and shadows. Return downspoutVisible true for a clearly identifiable segment, even at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.' + (reviewWater ? '\n' + waterPhotoInstructions : ''),
+                    'Use the notes only to clarify visible evidence. Never diagnose damage. Only flag clear blur that prevents a usable photo. Return issue "Photo appears blurry" for such blur and "" otherwise. If the visible subject differs from the intended one, label what is visible and leave the location intact. Return view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. For elevation photos, the first image is the entire photo. Additional images are enlarged left and right edge crops of that exact photo. Follow both wall edges from the eaves to the ground to find painted or partly obscured drainpipes and elbows. Distinguish them from corner trim, conduit, and shadows. Return downspoutVisible true for a clearly identifiable segment, even at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.' + (reviewWater ? '\n' + waterPhotoInstructions : ''),
                 messages: [{ role: 'user', content: [
                     { type: 'text', text: 'Expected subject: ' + item.label },
                     { type: 'text', text: JSON.stringify({ location: photoLabel(item), allowedSubjects, inspectorNotes: context, reportedDamage, capturePurpose: photo.fieldCaptureTask || '', ...(reviewWater ? { provisionalLabel: photo.label } : {}) }) },
@@ -1653,7 +1699,8 @@ async function checkPhoto(item, photo, context, cachedTrimCandidate) {
             responseStatus = response.status;
             throw new Error('Photo review unavailable');
         }
-        const { issue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage, waterEvidence, waterArea, waterFraming, visibleRoom } = readPhotoCheck(await response.json());
+        const { issue: reportedIssue, view, subject, downspoutVisible, downspoutSizeInches, documentedDamage, waterEvidence, waterArea, waterFraming, visibleRoom } = readPhotoCheck(await response.json());
+        const issue = store.normalizePhotoIssue(reportedIssue);
         if (!photoIssueValues.includes(issue)) throw new Error('Unexpected review result');
         const foundDownspout = downspoutVisible === true || (allowedSubjects?.includes('Downspout') && subject === 'Downspout');
         const existingDownspout = item.elevationKey && elevationDownspoutEvidence(item, store.get(), savedPhotos());
@@ -1740,9 +1787,10 @@ async function checkPhoto(item, photo, context, cachedTrimCandidate) {
             (view === 'Overview' || subject === 'Overview' ? 'Overview' : '');
         const { subject: waterSubject, area: resolvedArea } = reviewWater ? waterPhotoIntent({
             task: photo.fieldCaptureTask, context, subject: detectedSubject, cabinet: photo.fieldCaptureCabinet,
-            area: waterPhotoAreas.includes(waterArea) ? waterArea : '', verified: verifiedWater, issue
+            area: waterPhotoAreas.includes(waterArea) ? waterArea : '', verified: verifiedWater,
+            useVisibleSubject: reportedIssue !== issue
         }) : {};
-        const waterLabel = waterSubject || issue === 'Photo may show a different subject'
+        const waterLabel = waterSubject || reportedIssue !== issue
             ? waterRoomPhotoLabel(item, waterSubject, resolvedArea) : locateRoom ? item.label : photo.label;
         const measured = !issue && !photo.qualityWarning && foundDownspout &&
             Number.isFinite(downspoutSizeInches) && downspoutSizeInches > 0;

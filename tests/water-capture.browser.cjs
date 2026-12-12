@@ -82,7 +82,7 @@ const { chromium } = require('playwright');
                     waterEvidence: readable ? ['moisture'] : [] };
             } else if (evidence.capturePurpose === 'water-casing') {
                 result = casingMatches ? { ...result, waterEvidence: ['casing'] } :
-                    { ...result, issue: 'Photo may show a different subject', subject: 'Wall', waterEvidence: [] };
+                    { ...result, subject: 'Wall', waterEvidence: [] };
             } else if (regularResult) {
                 result = { ...result, ...regularResult };
             }
@@ -189,7 +189,13 @@ const { chromium } = require('playwright');
         await casing.click();
         await shutter.click();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
-        await page.locator('#exceptions').getByText('Photo may show a different subject').waitFor();
+        await page.waitForFunction(() => {
+            const record = InspectionStore.get();
+            const last = Object.values(record.photos).at(-1);
+            return record.notes['fieldPhotoReview:' + last.revision]?.waterSubject === 'Wall';
+        });
+        assert.equal(await page.locator('#exceptions').getByText(/different subject/i).count(), 0);
+        await casing.waitFor();
         await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Wall', exact: true }).last().waitFor();
         casingMatches = true;
         tape = 'casing';

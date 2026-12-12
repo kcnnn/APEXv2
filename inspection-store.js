@@ -101,6 +101,12 @@ function normalizeBathroomPhotoLabel(label, note = '', photo) {
     return underSink || !separateStorage.test(label + ' ' + note) ? label.replace(cabinet, '$1Vanity') : label;
 }
 
+// Older checks treated a difference from the expected subject as a defect.
+// Remove just that flag when reading saved inspections, including offline.
+function normalizePhotoIssue(issue) {
+    return issue === 'Photo may show a different subject' ? '' : issue;
+}
+
 function normalizeWaterTrimLabel(label, photo, notes, namedRoom) {
     const match = / · (Baseboard|Door casing)(?: · Tape measure| measurement)(?= · |$)/i.exec(label);
     if (!match || (!namedRoom && !photo.fieldCaptureShot?.startsWith('water-'))) return label;
@@ -165,6 +171,9 @@ function readInspectionRecord() {
             }
         }
         for(const photo of Object.values(record.photos || {})) {
+            const check = record.notes?.['fieldPhotoReview:' + photo.revision];
+            if (check?.issue) check.issue = normalizePhotoIssue(check.issue);
+            if (photo.qualityWarning) photo.qualityWarning = normalizePhotoIssue(photo.qualityWarning);
             const namedRoom = namedWaterRooms.has(photo.fieldCaptureShot);
             if (namedRoom || photo.fieldCaptureShot?.startsWith('water-')) {
                 for (const key of ['label', 'guidedLabel']) {
@@ -262,6 +271,13 @@ window.InspectionStore = {
         writeInspectionRecord({ startedAt: new Date().toISOString(), photos: {}, absences: {}, notes: {} });
     },
     get: readInspectionRecord,
+    normalizePhotoIssue,
+    // A retake has a new revision. AI and device blur checks use different
+    // wording for the same problem, so one decision covers both.
+    warningKey(id, photo, issue) {
+        const kind = /\bblurry\b/i.test(issue) ? 'blur' : issue;
+        return 'ignoredPhotoWarning:' + JSON.stringify([photo.revision || id, kind]);
+    },
     cleanFieldTranscript,
     getForReport() {
         // Omit unconfirmed speech and original, unfiltered text from the report copy.

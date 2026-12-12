@@ -33,8 +33,12 @@ const { chromium } = require('playwright');
                 return route.fulfill({ json: { output_text: '{"downspoutVisible":false,"evidence":""}' } });
             }
             aiChecks++;
-            const subject = request.input[0].content[0].text;
-            const text = JSON.stringify({ issue: subject === 'Expected subject: Risk' ? '' : 'Photo may show a different subject' });
+            assert.deepEqual(request.text.format.schema.properties.issue.enum, ['', 'Photo appears blurry']);
+            assert.doesNotMatch(request.instructions, /Photo may show a different subject/i);
+            // Older responses should still be useful for labeling, without raising a warning.
+            const text = JSON.stringify(aiChecks === 1
+                ? { issue: 'Photo may show a different subject', subject: 'Window', view: 'Detail' }
+                : { issue: 'Photo appears blurry' });
             return route.fulfill({ json: { output: [{ content: [{ type: 'output_text', text }] }] } });
         });
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
@@ -89,16 +93,18 @@ const { chromium } = require('playwright');
         assert.equal(note.hitsPerSquare, 8);
         assert.equal(await page.getByRole('checkbox', { name: /label and check field photos/ }).count(), 0);
         await page.getByRole('button', { name: 'Review', exact: true }).click();
-        await page.waitForFunction(() => document.querySelectorAll('#exceptions li').length === 2);
+        await page.waitForFunction(() => document.querySelectorAll('#exceptions li').length === 1);
+        await page.locator('#reviewThumbnails').getByRole('button', { name: 'Elevation · Front · Window' }).waitFor();
+        assert.equal(await page.getByText(/different subject/i).count(), 0);
         assert.equal(await page.locator('#reviewThumbnails img').count(), 2);
         await page.locator('#reviewNoteList').getByText(/eight hits per square/i).waitFor();
         assert.equal(await page.getByText(/taps beyond the shutter/).count(), 0);
         assert.equal(await page.getByText('Required shot missing').count(), 0);
         assert.equal(aiChecks, 2);
-        await page.getByRole('button', { name: /Elevation · Front · Photo 2 Photo may show a different subject/ }).click();
+        await page.getByRole('button', { name: /Elevation · Front · Photo 2 Photo appears blurry/ }).click();
         await page.locator('#reviewPhotoDialog[open]').waitFor();
         assert.equal(await page.locator('#reviewPhotoNumber').innerText(), 'Photo 2');
-        assert.equal(await page.locator('#reviewPhotoIssue').innerText(), 'Photo may show a different subject');
+        assert.equal(await page.locator('#reviewPhotoIssue').innerText(), 'Photo appears blurry');
         await page.getByRole('button', { name: 'Retake', exact: true }).tap();
         await shutter.click();
         await page.getByRole('heading', { name: 'Field review' }).waitFor();

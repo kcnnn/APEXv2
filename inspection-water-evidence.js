@@ -115,7 +115,7 @@ casing: readable tape markings across door trim. A close-up can show just the ve
 tape-present: an extended measuring tape is visible, even if the trim type, scale or alignment is uncertain. This alone never verifies a measurement.
 wall-present: include when any part of an interior wall, drywall or sheetrock is identifiable, even behind fixtures in a wide shot. Do not require damage.
 texture: only a sharp close-up showing surface texture or a visibly smooth wall finish. Use subject "Wall texture" and framing "detail". A wall in an overview qualifies for wall-present only.
-cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. Report a verified measurement or readable meter both as a subject and with its evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Check for every type of evidence visible in the photo, even if no capture purpose or related note is provided. Use the expected subject, provisional label, and notes to understand the intended shot. Flag a different subject only when the image clearly contradicts a specific intended shot, and still return the visible subject when identifiable. A provisional Overview caption by itself does not establish an intended room-wide shot. In a bathroom, label a cabinet with a countertop and sink as Vanity. If the photo shows the plumbing compartment beneath that sink, set waterArea to "Under-sink cabinet". A drawer box, slide or hinge close-up does not establish a separate cabinet or an under-sink location. Keep the intended parent for hardware details. In bathrooms these belong to the vanity unless the inspector identifies different cabinetry or a wider view clearly shows a separate cabinet without a sink. Only then use "Separate cabinet". Never infer a storage cabinet from the absence of a sink in a tight crop. Keep under-sink cabinetry outside bathrooms labeled Cabinet. A sink basin and faucet as the dominant subject is still Sink. Use an empty waterArea when the compartment or separate cabinet is uncertain. Return an empty array for waterEvidence if no tag applies.`;
+cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. Report a verified measurement or readable meter both as a subject and with its evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Check for every type of evidence visible in the photo, even if no capture purpose or related note is provided. Use the expected subject, provisional label, and notes to understand the intended shot. When the image clearly shows a different component, return that visible subject and its evidence. A provisional Overview caption by itself does not establish an intended room-wide shot. In a bathroom, label a cabinet with a countertop and sink as Vanity. If the photo shows the plumbing compartment beneath that sink, set waterArea to "Under-sink cabinet". A drawer box, slide or hinge close-up does not establish a separate cabinet or an under-sink location. Keep the intended parent for hardware details. In bathrooms these belong to the vanity unless the inspector identifies different cabinetry or a wider view clearly shows a separate cabinet without a sink. Only then use "Separate cabinet". Never infer a storage cabinet from the absence of a sink in a tight crop. Keep under-sink cabinetry outside bathrooms labeled Cabinet. A sink basin and faucet as the dominant subject is still Sink. Use an empty waterArea when the compartment or separate cabinet is uncertain. Return an empty array for waterEvidence if no tag applies.`;
 
 const sourceMentioned = /\b(?:supply (?:line|hose)|shut[ -]?off valve|under[ -]?(?:the )?sink leak|leak(?:ing)? (?:under|beneath) (?:the )?sink)\b/i;
 
@@ -146,7 +146,7 @@ export function waterNarrationCue(text) {
 
 // A reminder identifies the intended detail. The image check independently
 // establishes whether the shot actually documents it, including tool readings.
-export function waterPhotoIntent({ task, context, subject, area, verified, issue, cabinet }) {
+export function waterPhotoIntent({ task, context, subject, area, verified, useVisibleSubject, cabinet }) {
     // A verified tape identifies the actual trim even if the first pass
     // guessed Wall or the inspector had tapped the other trim reminder.
     const trim = waterTrimKeys.find(key => verified.has(key));
@@ -154,12 +154,16 @@ export function waterPhotoIntent({ task, context, subject, area, verified, issue
     const requested = task?.startsWith('water-') && waterEvidenceLabel(task.slice(6));
     const spoken = waterNarrationSubject(context);
     const namedArea = waterNarrationArea(context);
-    const mismatch = issue === 'Photo may show a different subject';
     const hardware = ['Drawer construction', 'Cabinet hinge'];
     const sameCabinet = hardware.includes(requested) && ['Vanity', 'Cabinet', 'Storage cabinet'].includes(subject);
-    if ((!mismatch || sameCabinet) && requested && requested !== 'Overview') {
+    // A requested detail can refine a general label for the same component.
+    // A clearly different component keeps its own label without a warning.
+    const sameWall = requested === 'Wall texture' && subject === 'Wall';
+    const different = useVisibleSubject || (requested && subject && requested !== subject &&
+        unverifiedMeasurementSubjects[requested] !== subject && !sameWall && !sameCabinet);
+    if ((!different || sameCabinet) && requested && requested !== 'Overview') {
         subject = waterVisibleSubject(requested, verified);
-    } else if (!mismatch && spoken && (!subject ||
+    } else if (!different && spoken && (!subject ||
         (hardware.includes(spoken) && ['Vanity', 'Cabinet', 'Storage cabinet'].includes(subject)) ||
         (spoken === 'Vanity' && ['Cabinet', 'Storage cabinet'].includes(subject)))) {
         subject = waterVisibleSubject(spoken, verified);
@@ -170,7 +174,7 @@ export function waterPhotoIntent({ task, context, subject, area, verified, issue
         const separate = namedArea === 'Separate cabinet' || cabinet === 'Separate cabinet' ||
             (!requested && !spoken && !cabinet && subject === 'Cabinet hinge' && area === 'Separate cabinet');
         area = separate ? 'Separate cabinet' : '';
-    } else if (!mismatch && namedArea && subject !== 'Overview') {
+    } else if (!different && namedArea && subject !== 'Overview') {
         area = namedArea;
         if (area === 'Separate cabinet' && subject === 'Vanity') subject = 'Cabinet';
     }

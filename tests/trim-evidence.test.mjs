@@ -46,7 +46,7 @@ test('a caption, narration or an unverified tag cannot satisfy a casing measurem
         .some(task => task.key === 'casing');
     assert.equal(pending({}), false);
     for (const extra of [{ waterVerifiedTrim: [] }, { waterEvidence: [] }, { subjectId: 'water-kitchen' },
-        { issue: 'Photo appears blurry' }, { issue: 'Photo may show a different subject' }, { failed: true }]) {
+        { issue: 'Photo appears blurry' }, { failed: true }]) {
         assert.equal(pending(extra), true);
     }
     assert.equal(pending({}, { ...photo, qualityWarning: 'Blurry' }), true);
