@@ -223,16 +223,18 @@ window.InspectionStore = {
         }
         if (changed) writeInspectionRecord(record);
     },
-    moveFieldPhoto(recordId, id, target) {
+    moveFieldPhoto(recordId, id, target, { keepNarration = false } = {}) {
         const record = readInspectionRecord();
         const photo = record.photos[id];
         if (record.id !== recordId || !photo?.fieldCaptureShot) throw new Error('This photo is no longer available.');
         Object.assign(photo, target);
         delete photo.guidedLabel;
         delete photo.guidedLabelEdited;
-        delete photo.fieldCaptureBatch;
-        delete photo.fieldCaptureNoteId;
-        delete photo.fieldCaptureNarrated;
+        if (!keepNarration) {
+            delete photo.fieldCaptureBatch;
+            delete photo.fieldCaptureNoteId;
+            delete photo.fieldCaptureNarrated;
+        }
         writeInspectionRecord(record);
     },
     async saveFieldRecording(recordId, observation, audio) {

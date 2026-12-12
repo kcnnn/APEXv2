@@ -25,6 +25,7 @@ const { chromium } = require('playwright');
         let readable = false;
         let casingMatches = false;
         let regularResult;
+        let locationChecks = 0;
         await page.route('https://api.openai.com/v1/responses', route => {
             const request = route.request().postDataJSON();
             if (request.input[0].content[0].text === 'Expected subject: Risk') {
@@ -37,7 +38,15 @@ const { chromium } = require('playwright');
                 issue: '', view: '', subject: '', waterArea: '',
                 waterEvidence: ['cabinet-present', 'baseboard-present', 'wall-present']
             };
-            if (evidence.capturePurpose === 'water-moisture') {
+            if (evidence.location === 'Unlocated photo') {
+                assert.match(request.instructions, /room is unknown/);
+                assert.ok(request.text.format.schema.properties.visibleRoom.enum.includes('water-bathroom'));
+                assert.ok(!request.text.format.schema.properties.visibleRoom.enum.includes('water-hall-bathroom'));
+                locationChecks++;
+                result = locationChecks === 1
+                    ? { ...result, visibleRoom: 'water-bathroom', view: 'Overview', waterEvidence: ['overview'] }
+                    : { ...result, visibleRoom: '', subject: 'Door casing', waterEvidence: [] };
+            } else if (evidence.capturePurpose === 'water-moisture') {
                 result = { ...result, waterArea: 'Under-sink cabinet', subject: 'Moisture meter reading',
                     waterEvidence: readable ? ['moisture'] : [] };
             } else if (evidence.capturePurpose === 'water-casing') {
@@ -155,6 +164,24 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Confirm evidence' }).click();
         await page.getByRole('button', { name: 'Close', exact: true }).click();
         assert.equal(await review.getByRole('button', { name: /door casing profile/ }).count(), 0);
+        // A prior inspection may already have photos that never reached review.
+        await page.evaluate(async () => {
+            InspectionStore.startNew();
+            InspectionStore.note('fieldCapture', { loss: 'water', active: 'auto', locationWorkflow: 'automatic' });
+            const canvas = document.createElement('canvas');
+            const image = canvas.toDataURL('image/png');
+            for (const id of ['saved-overview', 'saved-detail']) {
+                await InspectionStore.recordPhoto('Miscellaneous', 'Unlocated photo', image, {
+                    id, fieldCaptureShot: 'auto'
+                });
+            }
+        });
+        await page.reload();
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await thumbnails.getByRole('button', { name: 'Bathroom · Overview', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Confirm photo locations' }).waitFor();
+        assert.equal(await thumbnails.getByRole('button', { name: 'Unlocated photo', exact: true }).count(), 1);
+        assert.equal(locationChecks, 2);
         assert.deepEqual(errors, []);
     } finally {
         await browser.close();
