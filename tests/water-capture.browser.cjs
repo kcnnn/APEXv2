@@ -97,7 +97,7 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Take photo', exact: true }).click();
         await page.getByRole('button', { name: 'Close camera' }).click();
         const observations = await page.evaluate(() => Object.values(InspectionStore.get().observations)
-            .filter(note => note.location === 'Hall bathroom').map(note => note.details));
+            .filter(note => note.location === 'Bathroom · Hall').map(note => note.details));
         assert.deepEqual(observations, ['This is the hall bathroom overview.', 'The drywall has a smooth finish.']);
         const photoNotes = await page.evaluate(() => {
             const record = InspectionStore.get();
@@ -115,7 +115,7 @@ const { chromium } = require('playwright');
             await followups.getByRole('button', { name: prompt }).waitFor();
         }
         assert.equal(await followups.getByRole('button', { name: /room overview/ }).count(), 0);
-        await followups.getByRole('button', { name: /Hall bathroom · .*wall texture/ }).waitFor();
+        await followups.getByRole('button', { name: /Bathroom · Hall · .*wall texture/ }).waitFor();
         const moisture = followups.getByRole('button', { name: /moisture meter/ });
         await moisture.click();
         await page.locator('#cameraPanel').waitFor();
@@ -152,7 +152,7 @@ const { chromium } = require('playwright');
             const record = InspectionStore.get();
             const last = Object.values(record.photos).at(-1);
             return last.guidedLabel;
-        }), 'Hall bathroom · Baseboard');
+        }), 'Bathroom · Hall · Baseboard');
         await takeRegularPhoto({ issue: 'Photo appears blurry', waterEvidence: ['baseboard'] });
         await baseboard.waitFor();
         tape = 'baseboard';
@@ -160,20 +160,22 @@ const { chromium } = require('playwright');
         await baseboard.waitFor({ state: 'hidden' });
         tape = '';
         await takeRegularPhoto({ subject: 'Cabinet hinge', waterArea: 'Separate cabinet', waterEvidence: ['hinge'] });
+        await takeRegularPhoto({ subject: 'Floor carpeting', waterFraming: 'detail', waterEvidence: [] });
 
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         const review = page.locator('#reviewFollowups');
         const thumbnails = page.locator('#reviewThumbnails');
-        await thumbnails.getByRole('button', { name: 'Hall bathroom · Baseboard · Tape measure', exact: true }).waitFor();
-        await thumbnails.getByRole('button', { name: 'Hall bathroom · Vanity · Under sink · Moisture meter', exact: true }).last().waitFor();
-        await thumbnails.getByRole('button', { name: 'Hall bathroom · Storage cabinet · Hinge', exact: true }).waitFor();
+        await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Baseboard measurement', exact: true }).waitFor();
+        await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Vanity · Under sink · Moisture meter', exact: true }).last().waitFor();
+        await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Storage cabinet · Hinge', exact: true }).waitFor();
+        await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Floor carpeting', exact: true }).waitFor();
         await page.locator('#exceptions').getByText('Photo appears blurry').waitFor();
-        const casing = review.getByRole('button', { name: /Hall bathroom · .*door casing profile/ });
+        const casing = review.getByRole('button', { name: /Bathroom · Hall · .*door casing profile/ });
         await casing.click();
         await shutter.click();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await page.locator('#exceptions').getByText('Photo may show a different subject').waitFor();
-        await thumbnails.getByRole('button', { name: 'Hall bathroom · Wall', exact: true }).last().waitFor();
+        await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Wall', exact: true }).last().waitFor();
         casingMatches = true;
         tape = 'casing';
         await casing.click();
@@ -182,9 +184,9 @@ const { chromium } = require('playwright');
             check?.waterEvidence?.includes('casing')));
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         assert.equal(await review.getByRole('button', { name: /baseboard profile|door casing profile/ }).count(), 0);
-        assert.equal(await thumbnails.getByRole('button', { name: 'Hall bathroom · Overview', exact: true }).count(), 2);
-        assert.equal(await thumbnails.getByRole('button', { name: 'Hall bathroom · Floor', exact: true }).count(), 0);
-        await page.locator('#reviewFollowups').getByRole('button', { name: /Hall bathroom · .*wall texture/ }).waitFor();
+        assert.equal(await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Overview', exact: true }).count(), 2);
+        assert.equal(await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Floor', exact: true }).count(), 0);
+        await page.locator('#reviewFollowups').getByRole('button', { name: /Bathroom · Hall · .*wall texture/ }).waitFor();
         assert.equal(await page.locator('#reviewFollowups').getByRole('button', { name: /moisture meter/ }).count(), 0);
 
         // A saved casing photo can be confirmed by the adjuster if the AI check is unavailable.
@@ -196,7 +198,7 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Back to capture' }).click();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await review.getByRole('button', { name: /door casing profile/ }).waitFor();
-        await page.locator('#reviewThumbnails').getByRole('button', { name: 'Hall bathroom · Door casing · Tape measure' }).click();
+        await page.locator('#reviewThumbnails').getByRole('button', { name: 'Bathroom · Hall · Door casing measurement' }).click();
         await page.getByLabel('Confirm what is readable in this photo').selectOption('casing');
         await page.getByRole('button', { name: 'Confirm evidence' }).click();
         await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -284,21 +286,32 @@ const { chromium } = require('playwright');
         await page.evaluate(async () => {
             const store = InspectionStore;
             const image = document.createElement('canvas').toDataURL();
+            store.note('fieldCapture', { ...store.get().notes.fieldCapture, namedSections: [
+                { id: 'section-daughter', label: 'Daughter bedroom', section: 'Miscellaneous', waterRoom: true }
+            ] });
             for (const [id, room, label, guidedLabel, guidedLabelEdited] of [
                 ['vanity', 'water-bathroom', 'Bathroom', 'Bathroom · Cabinet · Under sink', false],
                 ['named-vanity', 'water-hall-bathroom', 'Hall bathroom · Cabinet', undefined, false],
                 ['linen', 'water-bathroom', 'Bathroom', 'Bathroom · Cabinet · Linen cabinet', false],
                 ['manual', 'water-bathroom', 'Bathroom', 'Bathroom · Cabinet', true],
                 ['kitchen', 'water-kitchen', 'Kitchen · Cabinet · Under sink', undefined, false],
-                ['legacy-trim', 'water-bathroom', 'Bathroom · Baseboard · Tape measure', undefined, false]
+                ['legacy-trim', 'water-bathroom', 'Bathroom · Baseboard · Tape measure', undefined, false],
+                ['daughter-overview', 'section-daughter', 'Daughter bedroom · Overview', undefined, false],
+                ['daughter-trim', 'section-daughter', 'Daughter bedroom', 'Daughter bedroom · Baseboard · Tape measure', false]
             ]) {
                 await store.recordPhoto('Miscellaneous', label, image,
                     { id, fieldCaptureShot: room, guidedLabel, guidedLabelEdited });
+                if (id === 'daughter-trim') {
+                    const { revision } = store.get().photos[id];
+                    store.note('fieldPhotoReview:' + revision, { subjectId: room, waterVerifiedTrim: ['baseboard'] });
+                    store.labelGuidedPhotos(store.get().id, [{ id, revision, label: guidedLabel }]);
+                }
             }
         });
         for (const label of [
-            'Bathroom · Vanity · Under sink', 'Hall bathroom · Vanity', 'Bathroom · Cabinet · Linen cabinet',
-            'Bathroom · Cabinet', 'Kitchen · Cabinet · Under sink', 'Bathroom · Baseboard'
+            'Bathroom · Vanity · Under sink', 'Bathroom · Hall · Vanity', 'Bathroom · Cabinet · Linen cabinet',
+            'Bathroom · Cabinet', 'Kitchen · Cabinet · Under sink', 'Bathroom · Baseboard',
+            'Bedroom · Daughter · Overview', 'Bedroom · Daughter · Baseboard measurement'
         ]) {
             await page.getByRole('heading', { name: label, exact: true }).waitFor();
         }

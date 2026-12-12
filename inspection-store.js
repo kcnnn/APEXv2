@@ -37,22 +37,40 @@ function normalizeGuidedPhotoLabel(label) {
     return label.replace(/^Roof overview(?:\s+overview)+\b/i, 'Roof overview');
 }
 
+const captureRoomType = /\b(bedroom|bath\s?room|kitchen|laundry room|living room)\b/i;
+
+function captureRoomLabel(name) {
+    const match = captureRoomType.exec(name);
+    if (!match) return name;
+    const before = name.slice(0, match.index).trim();
+    const after = name.slice(match.index + match[0].length).replace(/^\s*(?:·|[-–—]\s+)?\s*/, '');
+    if (before && after) return name;
+    const type = match[0].replace(/bath room/i, 'bathroom').toLowerCase();
+    let identifier = before || after;
+    identifier = identifier.replace(/^(?:the|a)\s+/i, '').replace(/['’]s$/i, '')
+        .replace(/^(daughter|son|child|kid)s$/i, '$1').replace(/^master$/i, 'Primary');
+    const initialCap = value => value.charAt(0).toUpperCase() + value.slice(1);
+    return [initialCap(type), initialCap(identifier)].filter(Boolean).join(' · ');
+}
+
 function normalizeBathroomPhotoLabel(label, note = '') {
-    const cabinet = /^((?:[\w-]+ )*bathroom · )Cabinet(?:ry)?\b/i;
+    const cabinet = /^((?:[\w-]+ )*bathroom · (?:[^·]+ · )?)Cabinet(?:ry)?\b/i;
     if (!cabinet.test(label)) return label;
     const underSink = / · Under sink(?: · |$)/i.test(label);
     const separateStorage = /\b(?:(?:linen|medicine|storage|wall(?:-mounted)?|separate|standalone|freestanding) (?:cabinet|cupboard)|(?:cabinet|cupboard) (?:over|above) the toilet|(?:cabinet|cupboard) without a sink)\b/i;
     return underSink || !separateStorage.test(label + ' ' + note) ? label.replace(cabinet, '$1Vanity') : label;
 }
 
-function normalizeWaterTrimLabel(label, photo, notes) {
+function normalizeWaterTrimLabel(label, photo, notes, namedRoom) {
     const match = / · (Baseboard|Door casing)(?: · Tape measure| measurement)(?= · |$)/i.exec(label);
-    if (!match || !photo.fieldCaptureShot?.startsWith('water-')) return label;
+    if (!match || (!namedRoom && !photo.fieldCaptureShot?.startsWith('water-'))) return label;
     const kind = match[1].toLowerCase() === 'baseboard' ? 'baseboard' : 'casing';
     const check = notes?.['fieldPhotoReview:' + photo.revision];
     const confirmed = notes?.['waterEvidenceConfirmed:' + photo.revision];
     if ((check?.subjectId === photo.fieldCaptureShot && check.waterVerifiedTrim?.includes(kind)) ||
-        (confirmed?.room === photo.fieldCaptureShot && confirmed.keys?.includes(kind))) return label;
+        (confirmed?.room === photo.fieldCaptureShot && confirmed.keys?.includes(kind))) {
+        return label.replace(match[0], ' · ' + match[1] + ' measurement');
+    }
     return label.replace(match[0], ' · ' + match[1]);
 }
 
@@ -73,12 +91,29 @@ function readInspectionRecord() {
         renameSection(record);
         if (record.sectionStates.Ridge && !record.sectionStates.Shingles) record.sectionStates.Shingles = record.sectionStates.Ridge;
         delete record.sectionStates.Ridge;
+        const namedSections = record.notes?.fieldCapture?.namedSections || [];
+        for (const section of namedSections) section.label = captureRoomLabel(section.label);
+        const namedWaterRooms = new Set(namedSections.filter(section => section.waterRoom).map(section => section.id));
+        for (const note of Object.values(record.observations)) {
+            if (typeof note.location === 'string' && (namedWaterRooms.has(note.fieldCaptureShot) || note.fieldCaptureShot?.startsWith('water-'))) {
+                note.location = captureRoomLabel(note.location);
+            }
+        }
         for(const photo of Object.values(record.photos || {})) {
+            const namedRoom = namedWaterRooms.has(photo.fieldCaptureShot);
+            if (namedRoom || photo.fieldCaptureShot?.startsWith('water-')) {
+                for (const key of ['label', 'guidedLabel']) {
+                    if (typeof photo[key] !== 'string') continue;
+                    const [room, ...details] = photo[key].split(' · ');
+                    // Existing hierarchical labels already have a separate room identifier.
+                    photo[key] = [captureRoomLabel(room), ...details].join(' · ');
+                }
+            }
             if (!photo.guidedLabelEdited) {
                 const note = record.observations[photo.fieldCaptureNoteId]?.details ?? '';
                 for (const key of ['label', 'guidedLabel']) {
                     if (typeof photo[key] === 'string') {
-                        photo[key] = normalizeWaterTrimLabel(normalizeBathroomPhotoLabel(photo[key], note), photo, record.notes);
+                        photo[key] = normalizeWaterTrimLabel(normalizeBathroomPhotoLabel(photo[key], note), photo, record.notes, namedRoom);
                     }
                 }
             }
@@ -228,6 +263,7 @@ window.InspectionStore = {
         return save;
     },
     damageCaptureLabel,
+    captureRoomLabel,
     editPhotoLabel(recordId, id, label) {
         const record = readInspectionRecord();
         const photo = record.photos[id];

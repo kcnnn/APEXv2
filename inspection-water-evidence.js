@@ -5,11 +5,9 @@ export const waterRooms = roomNames.map(label => ({
     id: 'water-' + label.toLowerCase().replaceAll(' ', '-'), label, section: 'Miscellaneous', waterRoom: true
 }));
 
-export function spokenWaterRooms(text) {
-    const pattern = /\b(?:(?:primary|master|hall|guest|upstairs|downstairs)\s+)?(?:bathroom|bath room)\b|\b(?:kitchen|laundry room|living room|bedroom)\b/gi;
-    const names = [...text.matchAll(pattern)].map(([name]) => name.toLowerCase()
-        .replace(/\s+/g, ' ').replace('master ', 'primary ').replace('bath room', 'bathroom'));
-    return waterRooms.filter(room => names.includes(room.label.toLowerCase()));
+export function spokenWaterRoomNames(text) {
+    const pattern = /\b(?:(?:primary|master|hall|guest|upstairs|downstairs|(?:daughter|son|child|kid)s?|[\p{L}][\p{L}-]*['’]s)\s+)?(?:bath\s?room|kitchen|laundry room|living room|bedroom)\b(?:\s+(?:number\s+)?\d+\b)?/giu;
+    return [...text.matchAll(pattern)].map(([name]) => name.replace(/\s+(?:number\s+)(\d+)$/i, ' $1'));
 }
 
 const tasks = [
@@ -44,7 +42,7 @@ export function waterVisibleSubject(subject, evidence) {
         ? unverifiedMeasurementSubjects[subject] : subject;
 }
 
-export const waterFixtureSubjects = ['Sink', 'Vanity', 'Cabinet', 'Storage cabinet', 'Toilet', 'Tub', 'Shower', 'Floor', 'Wall', 'Ceiling',
+export const waterFixtureSubjects = ['Sink', 'Vanity', 'Cabinet', 'Storage cabinet', 'Toilet', 'Tub', 'Shower', 'Floor', 'Floor carpeting', 'Wall', 'Ceiling',
     'Baseboard', 'Door casing'];
 export const waterSubjects = [...tasks.map(task => task.label), ...waterFixtureSubjects, 'Moisture meter'];
 export const waterPhotoAreas = ['', 'Under-sink cabinet', 'Separate cabinet'];
@@ -58,8 +56,6 @@ export function waterNarrationArea(text) {
 }
 
 const detailLabels = {
-    'Baseboard measurement': ['Baseboard', 'Tape measure'],
-    'Door casing measurement': ['Door casing', 'Tape measure'],
     'Moisture meter reading': ['Moisture meter'],
     'Cabinet hinge': ['Cabinet', 'Hinge'],
     'Drawer construction': ['Cabinet', 'Drawer construction'],
@@ -80,7 +76,7 @@ export function waterRoomPhotoLabel(room, subject, area) {
 export const waterEvidenceKeys = [...tasks.map(task => task.key), 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
 
 export const waterPhotoInstructions = `For interior water-loss photos, set waterEvidence to an array of qualifying visible evidence tags. Use only the image to verify each tag. A note, filename, or requested photo is never proof. Rules:
-overview: a wide room view showing the layout of the room and the relationship between multiple fixtures, walls, or openings. A shot centered on a sink basin and faucet is a Sink detail, even if the countertop, mirror, or cabinet appears around it. A single cabinet, toilet, doorway, plumbing connection or trim detail is also a component shot. For component shots use view Detail or Close-up and give the dominant visible subject. A context shot showing the floor together with doors and walls is a room overview even when the floor occupies most of the frame. Use Floor only for a shot specifically framed to document the floor itself. Set waterFraming to "room-context" for an overview, "detail" for an isolated subject, or "" if unclear.
+overview: a wide room view showing the layout of the room and the relationship between multiple fixtures, walls, or openings. A shot centered on a sink basin and faucet is a Sink detail, even if the countertop, mirror, or cabinet appears around it. A single cabinet, toilet, doorway, plumbing connection or trim detail is also a component shot. For component shots use view Detail or Close-up and give the dominant visible subject. A context shot showing the floor together with doors and walls is a room overview even when the floor occupies most of the frame. For a photo specifically framed to document the floor itself, use Floor carpeting when installed carpet is clearly visible, or Floor otherwise. A loose rug is not installed carpet. Set waterFraming to "room-context" for an overview, "detail" for an isolated subject, or "" if unclear.
 supply-line: the plumbing supply line or connection is clearly visible. Do not infer that it leaked.
 moisture: a moisture meter display with a legible reading. A tight crop of the meter is acceptable. Do not require that the probe contact is visible in the same frame.
 hinge: a close-up of the cabinet hinge and its mounting.
@@ -104,6 +100,7 @@ export function waterNarrationSubject(text) {
         [sourceMentioned, 'Supply line'],
         [/\bvanity\b/i, 'Vanity'], [/\bcabinet(?:s|ry)?\b/i, 'Cabinet'],
         [/\bbaseboards?\b/i, 'Baseboard'], [/\b(?:door casing|door trim)\b/i, 'Door casing'],
+        [/\bcarpet(?:ed|ing)?\b/i, 'Floor carpeting'],
         [/\bfloor(?:ing)?\b/i, 'Floor'], [/\bwall\b/i, 'Wall'],
         [/\bceiling\b/i, 'Ceiling'], [/\bsink\b/i, 'Sink']
     ];

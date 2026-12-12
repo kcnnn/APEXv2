@@ -1,5 +1,5 @@
 import { startVoicePreview } from './inspection-voice-preview.js';
-import { waterRooms, spokenWaterRooms, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=9';
+import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=10';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -75,12 +75,36 @@ let clarifyingLocation = false;
 let activeLocationGroup;
 const photoCheckVersion = item => item.waterRoom ? 15 : locatesWaterRoom(item) ? 16 : item.elevationKey ? 6 : 5;
 const locatesWaterRoom = item => item === automatic && session.loss === 'water';
+const waterRooms = builtInWaterRooms.map(room => ({ ...room, label: store.captureRoomLabel(room.label) }));
 const recognizableWaterRooms = waterRooms.filter(room => room.id === 'water-bathroom' || !room.id.endsWith('-bathroom'));
 
 const standardItems = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
     : session.loss === 'water' ? [...waterRooms, interior, lossDetail, ...subjectsByLoss.water]
     : [...new Set([lossDetail, ...(subjectsByLoss[session.loss] || []), ...hailSubjects])];
 const items = () => [...standardItems(), ...(session.namedSections || [])];
+function spokenWaterRooms(text) {
+    const rooms = new Map();
+    for (const name of spokenWaterRoomNames(text)) {
+        const label = store.captureRoomLabel(name);
+        const key = label.toLowerCase();
+        rooms.set(key, [...waterRooms, ...(session.namedSections || [])]
+            .find(room => room.waterRoom && room.label.toLowerCase() === key) || { label, section: 'Miscellaneous', waterRoom: true });
+    }
+    // Dictation often follows a named room with a generic reference to the same room type.
+    for (const key of rooms.keys()) {
+        if (key.includes(' · ')) rooms.delete(key.split(' · ')[0]);
+    }
+    return [...rooms.values()];
+}
+function rememberCaptureSection(item) {
+    if (item.id) return item;
+    const section = { ...item, id: 'section-' + crypto.randomUUID() };
+    session.namedSections = [...(session.namedSections || []), section];
+    ui.subjects.dataset.loss = '';
+    if (section.waterRoom) ui.reviewRoomChoice.add(new Option(section.label, section.id));
+    persist();
+    return section;
+}
 function subjectFor(id) {
     if (id === automatic.id) return automatic;
     if (id === risk.id) return risk;
@@ -276,7 +300,7 @@ function fieldFollowups(item, record, photos) {
     if (item.waterRoom) {
         const opening = record.observations['field-capture-opening']?.details || '';
         const openingRooms = spokenWaterRooms(opening);
-        const cause = openingRooms.length === 1 && openingRooms[0] === item ? opening : '';
+        const cause = openingRooms.length === 1 && openingRooms[0].id === item.id ? opening : '';
         return waterFollowups(item, usable, sectionTranscript(item), cause, record);
     }
     const tasks = damageTargets(context).filter(target =>
@@ -593,7 +617,8 @@ function locateWaterCaptureGroups() {
     }
 }
 
-ui.reviewRoomChoice.append(...waterRooms.map(room => new Option(room.label, room.id)));
+ui.reviewRoomChoice.append(...[...waterRooms, ...(session.namedSections || []).filter(room => room.waterRoom)]
+    .map(room => new Option(room.label, room.id)));
 ui.reviewRoomChoice.onchange = () => {
     ui.reviewAssignRoomButton.disabled = !ui.reviewRoomChoice.value;
 };
@@ -870,7 +895,7 @@ async function verifyWaterOverview(mediaType, base64Data) {
         apiKey: window.getAPIKey(), signal: AbortSignal.timeout(15000),
         payload: {
             model: 'gpt-4.1', max_tokens: 100,
-            system: 'Check whether this single photo is framed on one dominant fixture or surface. Use the image alone. A close view centered on the basin and faucet is Sink even when some countertop, mirror or cabinetry is visible. Use Vanity for a shot centered on a cabinet with a countertop and sink. Use Storage cabinet for clearly separate cabinetry without a sink. A photo that shows the room in context, with floor, walls and doors together, is a room overview even when the floor fills the foreground. Set roomContext true in that case, with an empty subject. Otherwise return the dominant subject only when clearly framed as a detail, or leave it empty.',
+            system: 'Check whether this single photo is framed on one dominant fixture or surface. Use the image alone. A close view centered on the basin and faucet is Sink even when some countertop, mirror or cabinetry is visible. Use Vanity for a shot centered on a cabinet with a countertop and sink. Use Storage cabinet for clearly separate cabinetry without a sink. A photo that shows the room in context, with floor, walls and doors together, is a room overview even when the floor fills the foreground. Set roomContext true in that case, with an empty subject. Use Floor carpeting only for a detail of installed carpet. Otherwise return the dominant subject only when clearly framed as a detail, or leave it empty.',
             text: { format: { type: 'json_schema', name: 'water_overview_check', strict: true, schema: {
                 type: 'object', additionalProperties: false, required: ['subject', 'roomContext'],
                 properties: { subject: { type: 'string', enum: ['', ...waterFixtureSubjects] }, roomContext: { type: 'boolean' } }
@@ -966,7 +991,7 @@ async function checkPhoto(item, photo, context) {
         for (const key of trimTags) verifiedWater.add(key + '-present');
         const specificWaterSubject = waterSubjects.includes(subject) && subject !== 'Overview';
         const hasDetailEvidence = [...verifiedWater].some(key => key !== 'overview' && waterEvidenceLabel(key));
-        const surfaceSubject = ['Floor', 'Wall', 'Ceiling'].includes(subject);
+        const surfaceSubject = ['Floor', 'Floor carpeting', 'Wall', 'Ceiling'].includes(subject);
         const overviewAudit = reviewWater && !issue && !photo.guidedLabelEdited && !overviewIntent &&
             waterFraming !== 'room-context' && !hasDetailEvidence &&
             (surfaceSubject || (!trim && (trimSubject || trimTags.length)) || (!specificWaterSubject &&
@@ -980,7 +1005,7 @@ async function checkPhoto(item, photo, context) {
             photoContext(latest, { ...currentPhoto, id: photo.id }, item) !== context) return;
         if (locateRoom) {
             const roomsFromNote = spokenWaterRooms(context);
-            const room = roomsFromNote.length === 1 ? roomsFromNote[0]
+            const room = roomsFromNote.length === 1 ? rememberCaptureSection(roomsFromNote[0])
                 : !issue && !photo.qualityWarning ? recognizableWaterRooms.find(candidate => candidate.id === visibleRoom) : undefined;
             if (room) {
                 store.moveFieldPhoto(recordId, photo.id, {
@@ -1462,7 +1487,7 @@ function spokenLocations(transcript) {
 function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch = recordedNote?.fieldCaptureBatch, narratedPhoto = false) {
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
     const locations = spokenLocations(transcript);
-    const item = !target.lockedSection && !recordedNote?.lockedCaptureSection && locations.length === 1 ? locations[0] : target;
+    const item = rememberCaptureSection(!target.lockedSection && !recordedNote?.lockedCaptureSection && locations.length === 1 ? locations[0] : target);
     if (item.waterRoom && !item.lockedSection && !session.activeSection && session.waterRoom !== item.id) {
         session.waterRoom = item.id;
         persist();
@@ -1649,7 +1674,7 @@ function saveOpeningNote(transcript, dictated = true) {
     if (loss === 'water') {
         const rooms = spokenWaterRooms(details);
         if (rooms.length === 1) {
-            session.active = session.activeSection = session.waterRoom = rooms[0].id;
+            session.active = session.activeSection = session.waterRoom = rememberCaptureSection(rooms[0]).id;
             session.sectionOrder = [session.activeSection];
         }
     }
@@ -2152,19 +2177,14 @@ ui.customSection.onclick = () => showCustomSectionName(ui.newSectionForm.hidden)
 ui.cancelSection.onclick = () => ui.newSectionDialog.close();
 ui.newSectionForm.onsubmit = event => {
     event.preventDefault();
-    const name = ui.newSectionName.value.trim().replace(/\s+/g, ' ');
+    const name = store.captureRoomLabel(ui.newSectionName.value.trim().replace(/\s+/g, ' '));
     if (!name) {
         ui.sectionStatus.textContent = 'Enter a name for this section.';
         return;
     }
-    let item = items().find(candidate => [candidate.label, photoLabel(candidate)]
+    const item = items().find(candidate => [candidate.label, photoLabel(candidate)]
         .some(label => label.toLowerCase() === name.toLowerCase()));
-    if (!item) {
-        item = { id: 'section-' + crypto.randomUUID(), label: name, section: 'Miscellaneous', waterRoom: session.loss === 'water' };
-        session.namedSections = [...(session.namedSections || []), item];
-        ui.subjects.dataset.loss = '';
-    }
-    startNamedSection(item);
+    startNamedSection(item || rememberCaptureSection({ label: name, section: 'Miscellaneous', waterRoom: session.loss === 'water' }));
 };
 function prepareLocationClarification(note) {
     clarifyingLocation = true;
