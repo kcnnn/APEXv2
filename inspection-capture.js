@@ -1991,13 +1991,44 @@ ui.sectionPicker.onchange = () => {
     }
     ui.sectionPicker.value = currentSection() || automatic.id;
 };
-ui.newCaptureSection.onclick = () => {
-    ui.sectionNames.replaceChildren(...items().map(item => new Option(photoLabel(item))));
-    ui.newSectionName.value = '';
+function startNamedSection(item) {
+    try {
+        if (changeCaptureSection(item)) {
+            ui.newSectionDialog.close();
+            ui.openCamera.focus({ preventScroll: true });
+        } else {
+            ui.sectionStatus.textContent = 'Finish saving the current section, then try again.';
+        }
+    } catch (error) {
+        ui.sectionStatus.textContent = error.message;
+    }
+}
+
+function showCustomSectionName(open) {
+    ui.newSectionChoices.hidden = open;
+    ui.newSectionForm.hidden = !open;
+    ui.customSection.setAttribute('aria-expanded', String(open));
+    ui.customSection.textContent = open ? 'Choose from list' : 'Custom name';
     ui.sectionStatus.textContent = '';
+    if (open) ui.newSectionName.focus();
+}
+
+ui.newCaptureSection.onclick = () => {
+    ui.newSectionChoices.replaceChildren(...items().map(item => {
+        const row = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = photoLabel(item);
+        button.onclick = () => startNamedSection(item);
+        row.append(button);
+        return row;
+    }));
+    ui.newSectionChoices.scrollTop = 0;
+    ui.newSectionName.value = '';
+    showCustomSectionName(false);
     ui.newSectionDialog.showModal();
-    ui.newSectionName.focus();
 };
+ui.customSection.onclick = () => showCustomSectionName(ui.newSectionForm.hidden);
 ui.cancelSection.onclick = () => ui.newSectionDialog.close();
 ui.newSectionForm.onsubmit = event => {
     event.preventDefault();
@@ -2013,16 +2044,7 @@ ui.newSectionForm.onsubmit = event => {
         session.namedSections = [...(session.namedSections || []), item];
         ui.subjects.dataset.loss = '';
     }
-    try {
-        if (changeCaptureSection(item)) {
-            ui.newSectionDialog.close();
-            ui.openCamera.focus({ preventScroll: true });
-        } else {
-            ui.sectionStatus.textContent = 'Finish saving the current section, then try again.';
-        }
-    } catch (error) {
-        ui.sectionStatus.textContent = error.message;
-    }
+    startNamedSection(item);
 };
 function prepareLocationClarification(note) {
     clarifyingLocation = true;

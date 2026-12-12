@@ -62,13 +62,23 @@ const { chromium } = require('playwright');
         await narrate('This is the doorway.');
         await takePhoto(3);
 
-        const createSection = async name => {
-            await page.getByRole('button', { name: 'New section' }).click();
-            await page.getByLabel('Section name').fill(name);
-            await page.getByRole('button', { name: 'Start section' }).click();
-            await page.getByRole('dialog', { name: 'New section' }).waitFor({ state: 'hidden' });
-        };
-        await createSection('Utility closet');
+        const newSection = page.getByRole('button', { name: 'New section', exact: true });
+        const sectionDialog = page.getByRole('dialog', { name: 'New section' });
+        const customName = sectionDialog.getByRole('textbox', { name: 'Section name' });
+        await newSection.click();
+        await sectionDialog.waitFor();
+        assert.equal(await customName.isVisible(), false);
+        assert.equal(await page.evaluate(() => document.activeElement.matches('input, textarea, [contenteditable]')), false);
+        await sectionDialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
+        await sectionDialog.waitFor({ state: 'hidden' });
+        assert.equal(await picker.inputValue(), 'water-kitchen');
+
+        await newSection.click();
+        await sectionDialog.getByRole('button', { name: 'Custom name', exact: true }).click();
+        assert.equal(await customName.evaluate(input => document.activeElement === input && !input.hasAttribute('list')), true);
+        await customName.fill('Utility closet');
+        await sectionDialog.getByRole('button', { name: 'Start section' }).click();
+        await sectionDialog.waitFor({ state: 'hidden' });
         await page.locator('#cameraTarget').getByText('Utility closet', { exact: true }).waitFor();
         const closetId = await picker.inputValue();
         await open.click();

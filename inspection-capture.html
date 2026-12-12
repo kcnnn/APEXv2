@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=18">
+    <link rel="stylesheet" href="inspection-capture.css?v=19">
 </head>
 <body>
     <main>
@@ -139,16 +139,17 @@
         </details>
         <dialog id="newSectionDialog" aria-labelledby="newSectionTitle">
             <h2 id="newSectionTitle">New section</h2>
-            <form id="newSectionForm">
+            <ul id="newSectionChoices" aria-label="Available sections"></ul>
+            <form id="newSectionForm" hidden>
                 <label for="newSectionName">Section name</label>
-                <input id="newSectionName" list="sectionNames" maxlength="80" required>
-                <datalist id="sectionNames"></datalist>
-                <p id="sectionStatus" role="status"></p>
-                <div class="section-controls">
-                    <button type="submit">Start section</button>
-                    <button id="cancelSection" type="button">Cancel</button>
-                </div>
+                <input id="newSectionName" maxlength="80" autocomplete="off" enterkeyhint="done" required>
+                <button class="primary" type="submit">Start section</button>
             </form>
+            <p id="sectionStatus" role="status"></p>
+            <div class="section-controls">
+                <button id="customSection" type="button" aria-expanded="false" aria-controls="newSectionForm">Custom name</button>
+                <button id="cancelSection" type="button">Cancel</button>
+            </div>
         </dialog>
         <dialog id="reviewPhotoDialog" aria-labelledby="reviewPhotoTitle">
             <div class="capture-heading">
@@ -168,6 +169,6 @@
     </main>
     <script src="inspection-store.js?v=13"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=38"></script>
+    <script type="module" src="inspection-capture.js?v=39"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>
