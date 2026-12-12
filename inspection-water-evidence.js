@@ -32,7 +32,7 @@ export const manualWaterChecks = {
 export const waterEvidenceForSubject = subject => tasks.find(task => task.label === subject)?.key;
 export const waterVisualPresence = {
     Baseboard: 'baseboard-present', 'Door casing': 'casing-present',
-    Cabinet: 'cabinet-present', Vanity: 'cabinet-present', Wall: 'wall-present'
+    Cabinet: 'cabinet-present', 'Storage cabinet': 'cabinet-present', Vanity: 'cabinet-present', Wall: 'wall-present'
 };
 const unverifiedMeasurementSubjects = {
     'Baseboard measurement': 'Baseboard', 'Door casing measurement': 'Door casing',
@@ -43,10 +43,18 @@ export function waterVisibleSubject(subject, evidence) {
         ? unverifiedMeasurementSubjects[subject] : subject;
 }
 
-export const waterFixtureSubjects = ['Sink', 'Vanity', 'Cabinet', 'Toilet', 'Tub', 'Shower', 'Floor', 'Wall', 'Ceiling',
+export const waterFixtureSubjects = ['Sink', 'Vanity', 'Cabinet', 'Storage cabinet', 'Toilet', 'Tub', 'Shower', 'Floor', 'Wall', 'Ceiling',
     'Baseboard', 'Door casing'];
 export const waterSubjects = [...tasks.map(task => task.label), ...waterFixtureSubjects, 'Moisture meter'];
-export const waterPhotoAreas = ['', 'Under-sink cabinet'];
+export const waterPhotoAreas = ['', 'Under-sink cabinet', 'Separate cabinet'];
+
+export function waterNarrationArea(text) {
+    if (/\b(?:under|beneath) (?:the )?sink\b/i.test(text) && /\b(?:cabinet|vanity)\b/i.test(text)) return 'Under-sink cabinet';
+    if (/\b(?:(?:linen|medicine|storage|wall(?:-mounted)?|separate|standalone|freestanding) (?:cabinet|cupboard)|(?:cabinet|cupboard) (?:over|above) the toilet|(?:cabinet|cupboard) without a sink)\b/i.test(text)) {
+        return 'Separate cabinet';
+    }
+    return '';
+}
 
 const detailLabels = {
     'Baseboard measurement': ['Baseboard', 'Tape measure'],
@@ -58,11 +66,16 @@ const detailLabels = {
 };
 
 export function waterRoomPhotoLabel(room, subject, area) {
-    const location = area === 'Under-sink cabinet' ? ['Cabinet', 'Under sink'] : [];
+    const bathroom = room.id.endsWith('bathroom');
+    const underSink = area === 'Under-sink cabinet';
+    const cabinet = bathroom ? (area === 'Separate cabinet' || subject === 'Storage cabinet' ? 'Storage cabinet' : 'Vanity') : 'Cabinet';
+    const location = underSink ? [cabinet, 'Under sink'] : [];
     const detail = (Object.hasOwn(detailLabels, subject) ? detailLabels[subject] : [subject])
+        .map(part => part === 'Cabinet' ? cabinet : part)
         .filter(part => part && !location.includes(part));
     return [room.label, ...location, ...detail].join(' · ');
 }
+
 export const waterEvidenceKeys = [...tasks.map(task => task.key), 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
 
 export const waterPhotoInstructions = `For interior water-loss photos, set waterEvidence to an array of qualifying visible evidence tags. Use only the image to verify each tag. A note, filename, or requested photo is never proof. Rules:
@@ -74,7 +87,7 @@ drawer: a close-up showing drawer construction or hardware such as the box, join
 baseboard: readable tape markings aligned with identifiable baseboard trim. A close-up can show just the trim and scale.
 casing: readable tape markings aligned with identifiable trim around a door opening. A close-up can show just the trim and scale.
 texture: a sharp close-up showing wall texture or a visibly smooth wall finish.
-cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. Report a verified measurement or readable meter both as a subject and with its evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Check for every type of evidence visible in the photo, even if no capture purpose or related note is provided. Use the expected subject, provisional label, and notes to understand the intended shot. Flag a different subject only when the image clearly contradicts a specific intended shot, and still return the visible subject when identifiable. A provisional Overview caption by itself does not establish an intended room-wide shot. Return waterArea as "Under-sink cabinet" only when the photo shows the interior of the cabinet under the sink, otherwise use "". Return an empty array for waterEvidence if no tag applies.`;
+cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. Report a verified measurement or readable meter both as a subject and with its evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Check for every type of evidence visible in the photo, even if no capture purpose or related note is provided. Use the expected subject, provisional label, and notes to understand the intended shot. Flag a different subject only when the image clearly contradicts a specific intended shot, and still return the visible subject when identifiable. A provisional Overview caption by itself does not establish an intended room-wide shot. In a bathroom, label a cabinet with a countertop and sink as Vanity. If the photo shows the plumbing compartment beneath that sink, set waterArea to "Under-sink cabinet". For clearly separate cabinetry without a sink, use Storage cabinet and set waterArea to "Separate cabinet" when it applies, including on hinge or drawer detail shots. Keep under-sink cabinetry outside bathrooms labeled Cabinet. A sink basin and faucet as the dominant subject is still Sink. Use an empty waterArea when the compartment or separate cabinet is uncertain. Return an empty array for waterEvidence if no tag applies.`;
 
 const sourceMentioned = /\b(?:supply (?:line|hose)|shut[ -]?off valve|under[ -]?(?:the )?sink leak|leak(?:ing)? (?:under|beneath) (?:the )?sink)\b/i;
 

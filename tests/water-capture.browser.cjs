@@ -136,12 +136,14 @@ const { chromium } = require('playwright');
         await baseboard.waitFor();
         await takeRegularPhoto({ subject: 'Baseboard measurement', waterEvidence: ['baseboard'] });
         await baseboard.waitFor({ state: 'hidden' });
+        await takeRegularPhoto({ subject: 'Cabinet hinge', waterArea: 'Separate cabinet', waterEvidence: ['hinge'] });
 
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         const review = page.locator('#reviewFollowups');
         const thumbnails = page.locator('#reviewThumbnails');
         await thumbnails.getByRole('button', { name: 'Hall bathroom · Baseboard · Tape measure', exact: true }).waitFor();
-        await thumbnails.getByRole('button', { name: 'Hall bathroom · Cabinet · Under sink · Moisture meter', exact: true }).last().waitFor();
+        await thumbnails.getByRole('button', { name: 'Hall bathroom · Vanity · Under sink · Moisture meter', exact: true }).last().waitFor();
+        await thumbnails.getByRole('button', { name: 'Hall bathroom · Storage cabinet · Hinge', exact: true }).waitFor();
         await page.locator('#exceptions').getByText('Photo appears blurry').waitFor();
         const casing = review.getByRole('button', { name: /Hall bathroom · .*door casing profile/ });
         await casing.click();
@@ -252,6 +254,28 @@ const { chromium } = require('playwright');
         await review.getByRole('button', { name: /Bathroom · .*room overview/ }).waitFor();
         await page.getByRole('link', { name: 'Open inspection record' }).click();
         await page.getByRole('heading', { name: 'Bathroom · Sink', exact: true }).waitFor();
+
+        // Existing automatic and manually labeled photos remain usable without a photo recheck.
+        await page.evaluate(async () => {
+            const store = InspectionStore;
+            const image = document.createElement('canvas').toDataURL();
+            for (const [id, room, label, guidedLabel, guidedLabelEdited] of [
+                ['vanity', 'water-bathroom', 'Bathroom', 'Bathroom · Cabinet · Under sink', false],
+                ['named-vanity', 'water-hall-bathroom', 'Hall bathroom · Cabinet', undefined, false],
+                ['linen', 'water-bathroom', 'Bathroom', 'Bathroom · Cabinet · Linen cabinet', false],
+                ['manual', 'water-bathroom', 'Bathroom', 'Bathroom · Cabinet', true],
+                ['kitchen', 'water-kitchen', 'Kitchen · Cabinet · Under sink', undefined, false]
+            ]) {
+                await store.recordPhoto('Miscellaneous', label, image,
+                    { id, fieldCaptureShot: room, guidedLabel, guidedLabelEdited });
+            }
+        });
+        for (const label of [
+            'Bathroom · Vanity · Under sink', 'Hall bathroom · Vanity', 'Bathroom · Cabinet · Linen cabinet',
+            'Bathroom · Cabinet', 'Kitchen · Cabinet · Under sink'
+        ]) {
+            await page.getByRole('heading', { name: label, exact: true }).waitFor();
+        }
         assert.deepEqual(errors, []);
     } finally {
         await browser.close();

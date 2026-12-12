@@ -37,6 +37,14 @@ function normalizeGuidedPhotoLabel(label) {
     return label.replace(/^Roof overview(?:\s+overview)+\b/i, 'Roof overview');
 }
 
+function normalizeBathroomPhotoLabel(label, note = '') {
+    const cabinet = /^((?:[\w-]+ )*bathroom · )Cabinet(?:ry)?\b/i;
+    if (!cabinet.test(label)) return label;
+    const underSink = / · Under sink(?: · |$)/i.test(label);
+    const separateStorage = /\b(?:(?:linen|medicine|storage|wall(?:-mounted)?|separate|standalone|freestanding) (?:cabinet|cupboard)|(?:cabinet|cupboard) (?:over|above) the toilet|(?:cabinet|cupboard) without a sink)\b/i;
+    return underSink || !separateStorage.test(label + ' ' + note) ? label.replace(cabinet, '$1Vanity') : label;
+}
+
 function readInspectionRecord() {
     try {
         const record = JSON.parse(localStorage.getItem(INSPECTION_STORE_KEY)) || {
@@ -55,6 +63,11 @@ function readInspectionRecord() {
         if (record.sectionStates.Ridge && !record.sectionStates.Shingles) record.sectionStates.Shingles = record.sectionStates.Ridge;
         delete record.sectionStates.Ridge;
         for(const photo of Object.values(record.photos || {})) {
+            if (!photo.guidedLabelEdited) {
+                const note = record.observations[photo.fieldCaptureNoteId]?.details ?? '';
+                if (typeof photo.label === 'string') photo.label = normalizeBathroomPhotoLabel(photo.label, note);
+                if (typeof photo.guidedLabel === 'string') photo.guidedLabel = normalizeBathroomPhotoLabel(photo.guidedLabel, note);
+            }
             if (typeof photo.guidedLabel === 'string') photo.guidedLabel = normalizeGuidedPhotoLabel(photo.guidedLabel);
             const captureStage = /^(.*?) · Photo \d+$/.exec(photo.label || '')?.[1];
             if (captureStage && typeof photo.damageTarget === 'string' && photo.damageTarget.trim() && !photo.guidedLabelEdited) {

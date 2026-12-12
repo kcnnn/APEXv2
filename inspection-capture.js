@@ -1,4 +1,4 @@
-import { waterRooms, spokenWaterRooms, waterSubjects, waterFixtureSubjects, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterFollowups } from './inspection-water-evidence.js?v=6';
+import { waterRooms, spokenWaterRooms, waterSubjects, waterFixtureSubjects, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=7';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -70,7 +70,7 @@ let editingFieldNoteId;
 let fieldNoteBatch;
 let clarifyingLocation = false;
 let activeLocationGroup;
-const photoCheckVersion = item => item.waterRoom ? 11 : locatesWaterRoom(item) ? 12 : item.elevationKey ? 6 : 5;
+const photoCheckVersion = item => item.waterRoom ? (item.id.endsWith('bathroom') ? 13 : 11) : locatesWaterRoom(item) ? 14 : item.elevationKey ? 6 : 5;
 const locatesWaterRoom = item => item === automatic && session.loss === 'water';
 const recognizableWaterRooms = waterRooms.filter(room => room.id === 'water-bathroom' || !room.id.endsWith('-bathroom'));
 
@@ -791,7 +791,7 @@ async function verifyWaterOverview(mediaType, base64Data) {
         apiKey: window.getAPIKey(), signal: AbortSignal.timeout(15000),
         payload: {
             model: 'gpt-4.1', max_tokens: 100,
-            system: 'Check whether this single photo is framed on one dominant fixture or surface. Use the image alone. A close view centered on the basin and faucet is Sink even when some countertop, mirror or cabinetry is visible. Use Vanity for a shot centered on the whole vanity unit. Return the dominant subject from the list only if it is unmistakable. Return an empty subject for a room-wide view or if unsure.',
+            system: 'Check whether this single photo is framed on one dominant fixture or surface. Use the image alone. A close view centered on the basin and faucet is Sink even when some countertop, mirror or cabinetry is visible. Use Vanity for a shot centered on a cabinet with a countertop and sink. Use Storage cabinet for clearly separate cabinetry without a sink. Return the dominant subject from the list only if it is unmistakable. Return an empty subject for a room-wide view or if unsure.',
             text: { format: { type: 'json_schema', name: 'water_overview_check', strict: true, schema: {
                 type: 'object', additionalProperties: false, required: ['subject'],
                 properties: { subject: { type: 'string', enum: ['', ...waterFixtureSubjects] } }
@@ -1273,8 +1273,7 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
 function narratedPhotoLabel(item, transcript) {
     if (item.waterRoom) {
         const subject = waterNarrationSubject(transcript);
-        const underSink = /\b(?:under|beneath) (?:the )?sink\b/i.test(transcript) && /\bcabinet\b/i.test(transcript);
-        return waterRoomPhotoLabel(item, subject, underSink && 'Under-sink cabinet');
+        return waterRoomPhotoLabel(item, subject, waterNarrationArea(transcript));
     }
     const component = refinementsFor(item)?.slice().sort((a, b) => b.length - a.length)
         .find(subject => new RegExp('\\b' + subject + 's?\\b', 'i').test(transcript));
