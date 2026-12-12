@@ -33,6 +33,29 @@ export const manualWaterChecks = {
     casing: 'Door casing with a readable tape measure'
 };
 export const waterTrimKeys = ['baseboard', 'casing'];
+const trimWords = /\b(?:casings?|door[ -]?(?:trim|mou?lding)|trim (?:on|around) (?:the )?door|base[ -]?boards?|tape measure|measuring tape)\b/i;
+
+// These are reasons to inspect the image, never proof of a measurement. A
+// tight shot of vertical casing next to drywall may be classified as Wall.
+export function needsTrimCheck(photo, context, subject, evidence, wide = false) {
+    if (photo.qualityWarning) return false;
+    if (waterTrimKeys.some(key => photo.fieldCaptureTask === 'water-' + key || evidence.includes(key))) return true;
+    if (evidence.includes('tape-present') || [subject, context, photo.label, photo.guidedLabel].some(value => trimWords.test(value))) return true;
+    if (wide) return false;
+    if (subject === 'Wall') return true;
+    // Trim in the background of a fixture shot is only a presence cue.
+    return (!subject || subject === 'Floor') && waterTrimKeys.some(key => evidence.includes(key + '-present'));
+}
+
+// A printed scale mark establishes readability. It is not a claim about
+// the actual width of the trim. Accept common fractional and unit formats.
+export function verifiedTrim({ tool, trim, aligned, visibleMark }) {
+    if (tool !== 'tape' || aligned !== true || !waterTrimKeys.includes(trim) || typeof visibleMark !== 'string') return '';
+    const mark = visibleMark.trim().replace(/\s*(?:"|″|”|in\.?|inch(?:es)?|cm|mm)$/i, '');
+    const readable = /^(?:\d+(?:\.\d+)?|(?:\d+[\s-]+)?\d+\s*[/⁄]\s*[1-9]\d*|(?:\d+\s*)?[¼½¾⅛⅜⅝⅞])$/u.test(mark);
+    return readable ? trim : '';
+}
+
 export const waterEvidenceForSubject = subject => tasks.find(task => task.label === subject)?.key;
 export const waterVisualPresence = {
     Baseboard: 'baseboard-present', 'Door casing': 'casing-present',
@@ -79,7 +102,7 @@ export function waterRoomPhotoLabel(room, subject, area) {
     return [room.label, ...location, ...detail].join(' · ');
 }
 
-export const waterEvidenceKeys = [...tasks.map(task => task.key), 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
+export const waterEvidenceKeys = [...tasks.map(task => task.key), 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present', 'tape-present'];
 
 export const waterPhotoInstructions = `For interior photos, set waterEvidence to an array of qualifying visible evidence tags. Use only the image to verify each tag. A note, filename, or requested photo is never proof. Rules:
 overview: a wide room view showing the layout of the room and the relationship between multiple fixtures, walls, or openings. A shot centered on a sink basin and faucet is a Sink detail, even if the countertop, mirror, or cabinet appears around it. A single cabinet, toilet, doorway, plumbing connection or trim detail is also a component shot. For component shots use view Detail or Close-up and give the dominant visible subject. A context shot showing the floor together with doors and walls is a room overview even when the floor occupies most of the frame. For a photo specifically framed to document the floor itself, use Floor carpeting when installed carpet is clearly visible, or Floor otherwise. A loose rug is not installed carpet. Set waterFraming to "room-context" for an overview, "detail" for an isolated subject, or "" if unclear.
@@ -88,7 +111,8 @@ moisture: a moisture meter display with a legible reading. A tight crop of the m
 hinge: a close-up of the cabinet hinge and its mounting.
 drawer: a close-up showing drawer construction or hardware such as the box, joints, or slide.
 baseboard: readable tape markings aligned with identifiable baseboard trim. A close-up can show just the trim and scale.
-casing: readable tape markings aligned with identifiable trim around a door opening. A close-up can show just the trim and scale.
+casing: readable tape markings across door trim. A close-up can show just the vertical casing face, the edge where it meets textured drywall or the jamb, and a horizontal tape. The numbers may be upside down. Do not classify that as a Wall photo merely because the door is outside the frame.
+tape-present: an extended measuring tape is visible, even if the trim type, scale or alignment is uncertain. This alone never verifies a measurement.
 wall-present: include when any part of an interior wall, drywall or sheetrock is identifiable, even behind fixtures in a wide shot. Do not require damage.
 texture: only a sharp close-up showing surface texture or a visibly smooth wall finish. Use subject "Wall texture" and framing "detail". A wall in an overview qualifies for wall-present only.
 cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. Report a verified measurement or readable meter both as a subject and with its evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Check for every type of evidence visible in the photo, even if no capture purpose or related note is provided. Use the expected subject, provisional label, and notes to understand the intended shot. Flag a different subject only when the image clearly contradicts a specific intended shot, and still return the visible subject when identifiable. A provisional Overview caption by itself does not establish an intended room-wide shot. In a bathroom, label a cabinet with a countertop and sink as Vanity. If the photo shows the plumbing compartment beneath that sink, set waterArea to "Under-sink cabinet". A drawer box, slide or hinge close-up does not establish a separate cabinet or an under-sink location. Keep the intended parent for hardware details. In bathrooms these belong to the vanity unless the inspector identifies different cabinetry or a wider view clearly shows a separate cabinet without a sink. Only then use "Separate cabinet". Never infer a storage cabinet from the absence of a sink in a tight crop. Keep under-sink cabinetry outside bathrooms labeled Cabinet. A sink basin and faucet as the dominant subject is still Sink. Use an empty waterArea when the compartment or separate cabinet is uncertain. Return an empty array for waterEvidence if no tag applies.`;
@@ -123,6 +147,10 @@ export function waterNarrationCue(text) {
 // A reminder identifies the intended detail. The image check independently
 // establishes whether the shot actually documents it, including tool readings.
 export function waterPhotoIntent({ task, context, subject, area, verified, issue, cabinet }) {
+    // A verified tape identifies the actual trim even if the first pass
+    // guessed Wall or the inspector had tapped the other trim reminder.
+    const trim = waterTrimKeys.find(key => verified.has(key));
+    if (trim) return { subject: waterEvidenceLabel(trim), area: '' };
     const requested = task?.startsWith('water-') && waterEvidenceLabel(task.slice(6));
     const spoken = waterNarrationSubject(context);
     const namedArea = waterNarrationArea(context);
@@ -161,9 +189,11 @@ export function narratedCabinet(text, previous) {
 export function waterFollowups(room, photos, context, reportedCause, record, signals = []) {
     if (!photos.length && !context && !reportedCause) return [];
     const verified = new Set();
+    let casingPhoto = false;
     for (const photo of photos) {
         const check = record.notes['fieldPhotoReview:' + photo.revision];
         if (!photo.qualityWarning && check?.subjectId === room.id && !check.issue && !check.failed) {
+            if (check.waterTrimChecked && check.waterSubject === 'Door casing') casingPhoto = true;
             (check.waterEvidence || []).forEach(key => {
                 if (key === 'overview' && photo.guidedLabelEdited) return;
                 const uncheckedTrim = waterTrimKeys.includes(key) && !check.waterVerifiedTrim?.includes(key);
@@ -202,5 +232,10 @@ export function waterFollowups(room, photos, context, reportedCause, record, sig
         texture: verified.has('wall-present') || signals.includes('wall') || reported(/\b(?:walls?|drywall|sheetrock)\b/i)
     };
     return tasks.filter(task => (room.waterRoom || task.key === 'texture') && conditions[task.key] && !verified.has(task.key))
-        .map(task => ({ ...task, item: room, kind: 'water-' + task.key }));
+        .map(task => ({
+            ...task, item: room, kind: 'water-' + task.key,
+            text: task.key === 'casing' && casingPhoto
+                ? 'Couldn’t verify tape marks across the door casing profile. Tap to retake.'
+                : task.text
+        }));
 }

@@ -1,7 +1,7 @@
 import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=5';
 import { recordingSegments, matchNarration } from './inspection-narration.js';
 import { enableSwipeDelete } from './inspection-review-swipe.js';
-import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterNarrationCue, narratedCabinet, waterPhotoIntent, waterFollowups } from './inspection-water-evidence.js?v=14';
+import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, needsTrimCheck, verifiedTrim, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterNarrationCue, narratedCabinet, waterPhotoIntent, waterFollowups } from './inspection-water-evidence.js?v=15';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -1524,12 +1524,40 @@ async function verifyWaterOverview(mediaType, base64Data) {
     return { subject: waterFixtureSubjects.includes(subject) ? subject : '', roomContext: roomContext === true };
 }
 
-async function verifyWaterTrim(mediaType, base64Data) {
+// A tape hooked on the right side of a casing often reads upside down.
+// Keep the full frame for alignment and add a rotated detail of the same
+// frame for reading the graduations. Never change the stored original.
+async function rotatedTapeDetail(source) {
+    const image = new Image();
+    image.src = source;
+    await image.decode();
+    if (Math.min(image.naturalWidth, image.naturalHeight) < 400) return [];
+    const canvas = document.createElement('canvas');
+    try {
+        const width = image.naturalWidth;
+        const height = Math.min(image.naturalHeight * .6, width * .85);
+        const scale = Math.min(1, 1280 / width);
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.translate(canvas.width, canvas.height);
+        ctx.rotate(Math.PI);
+        ctx.drawImage(image, 0, (image.naturalHeight - height) / 2, width, height, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL('image/jpeg', .95).split(',')[1];
+        return data ? [{ type: 'image', source: { media_type: 'image/jpeg', data } }] : [];
+    } finally {
+        canvas.width = canvas.height = 0;
+    }
+}
+
+async function verifyWaterTrim(source) {
+    const { mediaType, base64Data } = window.parseDataUrl(source);
+    const detail = await rotatedTapeDetail(source).catch(() => []);
     const response = await window.sendOpenAIRequest({
         apiKey: window.getAPIKey(), signal: AbortSignal.timeout(15000),
         payload: {
             model: 'gpt-4.1', max_tokens: 125,
-            system: 'Look only at this image for an extended tape measure. Do not infer one from trim, tile grout, door edges, a tool casing, or the framing of the photo. Return tool as tape only if physical tape with visible graduations is present. Return the exact numeric marking you can read on that tape as visibleMark, or an empty string. Set aligned true only if the tape clearly measures identifiable baseboard or door casing. Use trim unknown if the trim cannot be identified.',
+            system: 'Check the full photo for a physical extended tape with visible graduations. A second image, if present, is its center rotated 180 degrees to read upside-down markings. Use the full photo for orientation and alignment. A horizontal tape across vertical door trim can measure casing width, including with the hook against the drywall edge on the right. Look for the smooth trim face between a jamb or reveal and the wall. The whole door need not be visible. A vertical tape from the floor across horizontal trim can measure baseboard height. Orientation alone is insufficient. Use unknown if you cannot identify the trim. Never infer a tape from a seam, grout, a tool housing or a door edge. Return tool tape only for a graduated measuring blade. Set aligned true only if the tape is positioned across the identified trim to measure its profile. Copy one readable printed numeric mark from the blade as visibleMark, or return an empty string. Do not estimate a dimension.',
             text: { format: { type: 'json_schema', name: 'water_trim_check', strict: true, schema: {
                 type: 'object', additionalProperties: false,
                 required: ['tool', 'trim', 'aligned', 'visibleMark'],
@@ -1540,17 +1568,27 @@ async function verifyWaterTrim(mediaType, base64Data) {
                 }
             } } },
             messages: [{ role: 'user', content: [
-                { type: 'image', source: { media_type: mediaType, data: base64Data } }
+                { type: 'image', source: { media_type: mediaType, data: base64Data } }, ...detail
             ] }]
         }
     });
     if (!response.ok) throw new Error('Tape measure verification unavailable');
-    const { tool, trim, aligned, visibleMark } = readPhotoCheck(await response.json());
-    const readable = typeof visibleMark === 'string' && /^\d+(?:[./]\d+)?$/.test(visibleMark.trim());
-    return tool === 'tape' && aligned === true && readable && waterTrimKeys.includes(trim) ? trim : '';
+    return verifiedTrim(readPhotoCheck(await response.json()));
 }
 
-async function checkPhoto(item, photo, context) {
+function savedTrim(check) {
+    return waterTrimKeys.find(key => check?.waterVerifiedTrim?.includes(key) && check.waterEvidence?.includes(key));
+}
+
+function photoCheckCurrent(record, photo, item, context) {
+    const current = record.photos[photo.id];
+    return record.id === recordId && current?.revision === photo.revision &&
+        (!item.pendingLocation || subjectFor(item.id).pendingLocation) &&
+        current.fieldCaptureShot === photo.fieldCaptureShot &&
+        photoContext(record, { ...current, id: photo.id }, item) === context;
+}
+
+async function checkPhoto(item, photo, context, cachedTrimCandidate) {
     const key = 'fieldPhotoReview:' + photo.revision;
     const locateRoom = item.pendingLocation || locatesWaterRoom(item);
     const reviewWater = item.waterRoom || item.room || locateRoom;
@@ -1564,7 +1602,34 @@ async function checkPhoto(item, photo, context) {
     let responseStatus;
     try {
         const source = await photoReviewImage(store, photo, reviewWater ? 2200 : undefined);
-        if (!window.isAPIKeyConfigured() || !navigator.onLine || store.get().id !== recordId) return;
+        const initialRecord = store.get();
+        if (!window.isAPIKeyConfigured() || !navigator.onLine || !photoCheckCurrent(initialRecord, photo, item, context)) return;
+        // Older reviews could label the trim without ever inspecting its tape.
+        // Reuse the main review and run just the missing image check once.
+        if (cachedTrimCandidate) {
+            const trim = await verifyWaterTrim(source);
+            const current = store.get();
+            if (!photoCheckCurrent(current, photo, item, context)) return;
+            const check = current.notes[key];
+            if (!check || check.waterTrimChecked || check.subjectId !== item.id || check.issue || check.failed) return;
+            check.waterTrimChecked = true;
+            if (trim) {
+                const evidence = new Set(check.waterEvidence);
+                evidence.delete('overview');
+                for (const kind of waterTrimKeys) evidence.delete(kind);
+                evidence.add(trim);
+                check.waterEvidence = [...evidence];
+                check.waterVerifiedTrim = [trim];
+                check.waterSubject = waterEvidenceLabel(trim);
+                check.waterArea = '';
+            }
+            store.note(key, check);
+            if (trim && !locateRoom) {
+                store.labelGuidedPhotos(recordId, [{ id: photo.id, revision: photo.revision,
+                    label: waterRoomPhotoLabel(item, check.waterSubject) }]);
+            }
+            return;
+        }
         const { mediaType, base64Data } = window.parseDataUrl(source);
         const edges = item.elevationKey && !photo.fieldCaptureTask
             ? await store.getPhoto(photo.id).then(original => elevationEdgeImages(original || source)).catch(() => []) : [];
@@ -1601,12 +1666,18 @@ async function checkPhoto(item, photo, context) {
             ? waterEvidence.filter(key => waterEvidenceKeys.includes(key)) : [];
         const trimSubject = waterTrimKeys.includes(waterEvidenceForSubject(subject));
         const trimTags = waterTags.filter(key => waterTrimKeys.includes(key));
-        const trim = reviewWater && !issue && !photo.qualityWarning &&
-            (trimSubject || trimTags.length || waterTrimKeys.some(key => photo.fieldCaptureTask === 'water-' + key))
-            ? await verifyWaterTrim(mediaType, base64Data) : '';
+        const wide = waterFraming === 'room-context' || view === 'Overview';
+        const canCheckTrim = reviewWater && !issue && !photo.qualityWarning;
+        const previous = initialRecord.notes[key];
+        // A late transcript can change the primary subject. A verified tape
+        // belongs to the unchanged image and room, independent of its caption.
+        const knownTrim = canCheckTrim && previous?.subjectId === item.id && !previous.issue &&
+            !previous.failed && savedTrim(previous);
+        const inspectTrim = canCheckTrim && needsTrimCheck(photo, context, subject, waterTags, wide);
+        let trim = knownTrim || (inspectTrim ? await verifyWaterTrim(source) : '');
         const verifiedWater = new Set(waterTags.filter(key => !waterTrimKeys.includes(key)));
         // A wide view establishes the presence of a wall, never its texture.
-        if (waterFraming === 'room-context' || view === 'Overview') {
+        if (wide) {
             if (verifiedWater.delete('texture')) verifiedWater.add('wall-present');
         }
         if (trim) verifiedWater.add(trim);
@@ -1620,17 +1691,19 @@ async function checkPhoto(item, photo, context) {
             (surfaceSubject || (!trim && (trimSubject || trimTags.length)) || (!specificWaterSubject &&
                 (overviewIntent || labeledOverview || view === 'Overview' || subject === 'Overview' || verifiedWater.has('overview'))))
             ? await verifyWaterOverview(mediaType, base64Data) : null;
+        if (canCheckTrim && !trim && !inspectTrim && overviewAudit?.subject &&
+            needsTrimCheck(photo, context, overviewAudit.subject, [], overviewAudit.roomContext)) {
+            trim = await verifyWaterTrim(source);
+            if (trim) verifiedWater.add(trim);
+        }
         // A spoken or prompted overview resolves ambiguity, but a clear detail still needs its own label.
         const detailEvidence = hasDetailEvidence || overviewAudit?.subject ||
             (specificWaterSubject && (waterFraming === 'detail' || !surfaceSubject));
-        const roomContext = waterFraming === 'room-context' || overviewAudit?.roomContext ||
-            (overviewIntent && !detailEvidence);
+        const roomContext = !trim && (waterFraming === 'room-context' || overviewAudit?.roomContext ||
+            (overviewIntent && !detailEvidence));
         const latest = store.get();
+        if (!photoCheckCurrent(latest, photo, item, context)) return;
         const currentPhoto = latest.photos[photo.id];
-        if (latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
-            (item.pendingLocation && !subjectFor(item.id).pendingLocation) ||
-            currentPhoto.fieldCaptureShot !== photo.fieldCaptureShot ||
-            photoContext(latest, { ...currentPhoto, id: photo.id }, item) !== context) return;
         // Automatic legacy captures can assign one image. A new section must
         // stay together and wait for the inspector to say or confirm its name.
         if (locateRoom && !item.pendingLocation) {
@@ -1646,7 +1719,7 @@ async function checkPhoto(item, photo, context) {
         }
         const visibleSubject = overviewAudit?.subject || (reviewWater && specificWaterSubject
             ? waterVisibleSubject(subject, verifiedWater) : '');
-        if (!roomContext && (visibleSubject || hasDetailEvidence)) verifiedWater.delete('overview');
+        if (!roomContext && (trim || visibleSubject || hasDetailEvidence)) verifiedWater.delete('overview');
         if (!issue && Object.hasOwn(waterVisualPresence, visibleSubject)) {
             verifiedWater.add(waterVisualPresence[visibleSubject]);
         }
@@ -1685,7 +1758,7 @@ async function checkPhoto(item, photo, context) {
             ...(item.pendingLocation ? { visibleRoom: suggestedRoomId } : {}),
             downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
             downspoutSizeInches: measured ? downspoutSizeInches : null,
-            ...(reviewWater ? { waterEvidence: [...verifiedWater], waterSubject, waterVerifiedTrim: trim ? [trim] : [],
+            ...(reviewWater ? { waterEvidence: [...verifiedWater], waterSubject, waterTrimChecked: true, waterVerifiedTrim: trim ? [trim] : [],
                 waterArea: resolvedArea } : {}),
             documentedDamage: !issue && Array.isArray(documentedDamage)
                 ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
@@ -1712,13 +1785,10 @@ async function checkPhoto(item, photo, context) {
     } catch {
         if (navigator.onLine) {
             const record = store.get();
-            const current = record.photos[photo.id];
-            if (record.id !== recordId || current?.revision !== photo.revision ||
-                (item.pendingLocation && !subjectFor(item.id).pendingLocation) ||
-                current.fieldCaptureShot !== photo.fieldCaptureShot ||
-                photoContext(record, { ...current, id: photo.id }, item) !== context) return;
+            if (!photoCheckCurrent(record, photo, item, context)) return;
             const prior = record.notes[key];
             const priorSameArea = prior?.subjectId === photo.fieldCaptureShot;
+            if (priorSameArea && !prior.failed && !prior.issue && savedTrim(prior)) return;
             try {
                 store.note(key, {
                     ...(priorSameArea ? prior : {}),
@@ -1789,12 +1859,17 @@ function runPhotoChecks() {
         const photo = { ...saved, id };
         const context = photoContext(record, photo, item);
         const prior = record.notes['fieldPhotoReview:' + revision];
-        if (prior && (!prior.failed || !retry) && prior.version === photoCheckVersion(item) &&
-            prior.subjectId === item.id && prior.context === context) continue;
+        const cached = prior && prior.version === photoCheckVersion(item) &&
+            prior.subjectId === item.id && prior.context === context;
+        const cachedTrimCandidate = cached && !prior.failed && !prior.issue && !prior.waterTrimChecked &&
+            Array.isArray(prior.waterEvidence) && !savedTrim(prior) &&
+            !record.notes['waterEvidenceConfirmed:' + revision]?.keys?.some(key => waterTrimKeys.includes(key)) &&
+            needsTrimCheck(photo, context, prior.waterSubject, prior.waterEvidence, prior.waterSubject === 'Overview');
+        if (cached && !cachedTrimCandidate && (!prior.failed || !retry)) continue;
         aiJobs.add(revision);
         // Live recording callbacks share the mutable pending section. Take a
         // snapshot for this request so a late result cannot rename a saved room.
-        void checkPhoto(item.pendingLocation ? { ...item } : item, photo, context).finally(() => {
+        void checkPhoto(item.pendingLocation ? { ...item } : item, photo, context, cachedTrimCandidate).finally(() => {
             aiJobs.delete(revision);
             runPhotoChecks();
         });

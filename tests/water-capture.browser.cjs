@@ -28,6 +28,7 @@ const { chromium } = require('playwright');
         let locationChecks = 0;
         let sinkAudit = false;
         let tape = '';
+        let trimDetails = 0;
         let checkRoomFraming = false;
         await page.route('https://api.openai.com/v1/responses', route => {
             const request = route.request().postDataJSON();
@@ -42,8 +43,12 @@ const { chromium } = require('playwright');
                 }) } });
             }
             if (request.text?.format?.name === 'water_trim_check') {
-                assert.equal(request.input[0].content.length, 1);
-                assert.equal(request.input[0].content[0].type, 'input_image');
+                const images = request.input[0].content;
+                assert.ok([1, 2].includes(images.length) && images.every(block => block.type === 'input_image'));
+                if (images.length === 2) {
+                    assert.notEqual(images[0].image_url, images[1].image_url);
+                    trimDetails++;
+                }
                 return route.fulfill({ json: { output_text: JSON.stringify({
                     tool: tape ? 'tape' : 'none', trim: tape || 'unknown', aligned: !!tape, visibleMark: tape ? '3' : ''
                 }) } });
@@ -194,6 +199,7 @@ const { chromium } = require('playwright');
             check?.waterEvidence?.includes('casing')));
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         assert.equal(await review.getByRole('button', { name: /baseboard profile|door casing profile/ }).count(), 0);
+        assert.ok(trimDetails > 0);
         assert.equal(await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Overview', exact: true }).count(), 2);
         assert.equal(await thumbnails.getByRole('button', { name: 'Bathroom · Hall · Floor', exact: true }).count(), 0);
         await page.locator('#reviewFollowups').getByRole('button', { name: /Bathroom · Hall · .*wall texture/ }).waitFor();
@@ -214,6 +220,7 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Close', exact: true }).click();
         assert.equal(await review.getByRole('button', { name: /door casing profile/ }).count(), 0);
         // A prior inspection may already have photos that never reached review.
+        tape = '';
         await page.evaluate(async () => {
             InspectionStore.startNew();
             InspectionStore.note('fieldCapture', { loss: 'water', active: 'auto', locationWorkflow: 'automatic' });
