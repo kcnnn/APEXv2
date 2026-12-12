@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=12">
+    <link rel="stylesheet" href="inspection-capture.css?v=13">
 </head>
 <body>
     <main>
@@ -100,23 +100,22 @@
                 <h1>Field review</h1>
                 <button id="backButton" type="button">Back to capture</button>
             </div>
-            <p id="reviewProgress"></p>
-            <p id="reviewLocationPrompt" hidden></p>
-            <p id="gableAssumption"></p>
-            <p id="tapCount"></p>
-            <h2 id="exceptionCount" aria-live="polite"></h2>
-            <ul id="exceptions"></ul>
-            <section id="reviewFollowups" hidden aria-labelledby="reviewFollowupsTitle">
-                <h2 id="reviewFollowupsTitle">Photos to take</h2>
-                <ul></ul>
+            <section class="review-photos" aria-labelledby="reviewPhotosTitle">
+                <h2 id="reviewPhotosTitle">Photos</h2>
+                <div id="reviewThumbnails"></div>
             </section>
-            <p id="reviewStatus" role="status"></p>
-            <details>
-                <summary>Organize photos</summary>
-                <div id="photoOrganizer"></div>
-            </details>
-            <div id="pendingVoiceNotes"></div>
-            <a href="inspection-review.html">Open inspection record</a>
+            <section id="reviewNotes" hidden aria-labelledby="reviewNotesTitle">
+                <h2 id="reviewNotesTitle">Saved notes</h2>
+                <div id="reviewNoteList"></div>
+            </section>
+            <section id="reviewAttention" hidden aria-labelledby="reviewAttentionTitle">
+                <h2 id="reviewAttentionTitle">Needs attention</h2>
+                <ul id="exceptions" hidden></ul>
+                <div id="reviewFollowups" hidden><ul></ul></div>
+                <button id="reviewLocationPrompt" type="button" hidden>Confirm photo locations</button>
+                <p id="reviewStatus" role="status"></p>
+            </section>
+            <a class="review-report-link" href="inspection-review.html">Open inspection record</a>
         </section>
         <details id="settings">
             <summary>Background review settings</summary>
@@ -126,9 +125,19 @@
             <p id="aiPreferenceStatus" role="status"></p>
             <p id="offlineStatus" role="status"></p>
         </details>
+        <dialog id="reviewPhotoDialog" aria-labelledby="reviewPhotoTitle">
+            <div class="capture-heading">
+                <h2 id="reviewPhotoTitle"></h2>
+                <form method="dialog"><button type="submit">Close</button></form>
+            </div>
+            <img id="reviewPhotoImage" alt="">
+            <p id="reviewPhotoStatus" role="status"></p>
+            <label for="reviewPhotoLocation">Photo location</label>
+            <select id="reviewPhotoLocation"></select>
+        </dialog>
     </main>
     <script src="inspection-store.js?v=8"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=20"></script>
+    <script type="module" src="inspection-capture.js?v=21"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

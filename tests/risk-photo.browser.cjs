@@ -66,7 +66,7 @@ const { chromium } = require('playwright');
             const replacement = Object.values(record.photos).find(photo => photo.fieldCaptureRetakeOf);
             return replacement && record.notes['fieldPhotoReview:' + replacement.revision]?.issue === '';
         });
-        await page.getByText('No photo issues flagged', { exact: true }).waitFor();
+        await page.locator('#exceptions').waitFor({ state: 'hidden' });
         assert.equal(checks, 2);
         await page.goto(base + '/inspection-review.html');
         await reportStatus.waitFor({ state: 'hidden' });

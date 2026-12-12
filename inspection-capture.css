@@ -124,10 +124,7 @@ p:empty { display: none; }
     margin: .35rem 0 .25rem;
 }
 #connectionStatus { color: #4d5155; }
-.organize-photo { display:flex; align-items:center; gap:.65rem; margin:.6rem 0; }
-.organize-photo img { width:64px; height:48px; object-fit:cover; }
-.organize-photo label { min-width:0; }
-.organize-photo select { display:block; width:100%; min-height:44px; font:inherit; }
+
 
 #fieldNotes, #fieldFollowups, #photoCheckStatus {
     margin: .55rem 0;
@@ -163,3 +160,25 @@ main:has(#capture[data-risk]:not([hidden])) #settings { display: none; }
 #photoLocationPrompt p { margin: 0 0 .35rem; }
 #voiceFallback[data-listening] textarea { min-height: 4rem; }
 #voiceFallback[data-listening] button, #voiceFallback[data-listening] small { display: none; }
+
+#reviewThumbnails { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .55rem; }
+.review-thumbnail {
+    display: grid;
+    align-content: start;
+    gap: .25rem;
+    padding: .35rem;
+    text-align: left;
+    min-width: 0;
+}
+.review-thumbnail img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #ecece8; border-radius: .25rem; }
+.review-thumbnail span { font-size: .8rem; overflow-wrap: anywhere; }
+#reviewNoteList { display: grid; gap: .5rem; }
+.review-note { padding: .6rem .75rem; background: #fff; border: 1px solid #d5d5d2; border-radius: .65rem; }
+.review-note h3, .review-note p { margin: .25rem 0; overflow-wrap: anywhere; }
+.review-note h3 { font-size: .9rem; }
+.review-note p { white-space: pre-wrap; }
+.review-report-link { display: inline-block; margin-top: 1rem; }
+#reviewPhotoDialog { box-sizing: border-box; width: min(90vw, 35rem); max-height: 88vh; border: 1px solid #d5d5d2; border-radius: .75rem; }
+#reviewPhotoDialog::backdrop { background: #0009; }
+#reviewPhotoImage { display: block; width: 100%; max-height: 55vh; object-fit: contain; margin-bottom: .6rem; }
+#reviewPhotoLocation { min-height: 44px; width: 100%; font: inherit; }

@@ -2,7 +2,6 @@ import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages 
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
-import { gableAssumption } from './inspection-roof-form.js';
 import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js?v=3';
 
 const store = window.InspectionStore;
@@ -42,9 +41,10 @@ const subjectsByLoss = {
 
 const lossNames = { hail: 'Hail', wind: 'Wind', water: 'Water', other: 'Other' };
 const session = {
-    ...(initial.notes.fieldCapture || { loss: '', active: '', taps: 0 }),
+    ...(initial.notes.fieldCapture || { loss: '', active: '' }),
     ...store.fieldCapturePreferences()
 };
+delete session.taps;
 const aiJobs = new Set();
 const reviewRequested = new URLSearchParams(location.search).has('review');
 let reviewShown = reviewRequested && !!subjectsByLoss[session.loss];
@@ -88,12 +88,6 @@ const persist = () => {
     if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
     store.note('fieldCapture', session);
 };
-function countTap() {
-    session.taps++;
-    try { persist(); }
-    catch (error) { ui.captureStatus.textContent = error.message; }
-}
-
 function renderCamera() {
     const riskMode = activeItem() === risk;
     ui.capture.toggleAttribute('data-risk', riskMode);
@@ -122,11 +116,10 @@ function render() {
     ui.setup.hidden = !!session.loss;
     ui.capture.hidden = !session.loss || reviewShown;
     ui.review.hidden = !reviewShown;
-    ui.progressText.textContent = ui.reviewProgress.textContent = progress;
+    ui.progressText.textContent = progress;
     ui.automaticLocation.hidden = activeItem() === automatic;
     ui.photoLocations.hidden = activeItem() === risk;
-    if (reviewShown) ui.gableAssumption.textContent = gableAssumption(store.get());
-    ui.tapCount.textContent = session.taps + ' taps beyond the shutter';
+    ui.settings.hidden = reviewShown;
     ui.aiVoice.checked = !!session.aiVoice;
     renderVoiceSetup();
     renderCamera();
@@ -185,8 +178,7 @@ function render() {
     renderFieldEvidence();
     if (reviewShown) {
         renderExceptions(photos);
-        renderOrganizer(photos);
-        renderPendingVoiceNotes();
+        renderReviewThumbnails(photos);
     }
 }
 
@@ -292,11 +284,11 @@ function renderFieldEvidence() {
         record.observations[photo.fieldCaptureNoteId]?.details);
     ui.photoLocationPrompt.hidden = !needsLocation || item !== automatic;
     ui.reviewLocationPrompt.hidden = !unlocated.length;
-    ui.reviewLocationPrompt.textContent = unlocated.length === 1 ? '1 photo needs a location.'
-        : `${unlocated.length} photos need a location.`;
     if (reviewShown) {
         renderTasks(ui.reviewFollowups, items().filter(item => item !== risk)
             .flatMap(subject => fieldFollowups(subject, record, photos)));
+        renderReviewNotes();
+        updateReviewAttention();
     }
 }
 
@@ -335,9 +327,7 @@ function renderExceptions(photos) {
         if (subject !== automatic.id && (check?.subjectId !== subject || check.failed)) unchecked++;
         if (issue) exceptions.push({ photo, number, issue });
     }
-    ui.exceptionCount.textContent = exceptions.length
-        ? exceptions.length + (exceptions.length === 1 ? ' photo needs attention' : ' photos need attention')
-        : photos.length ? 'No photo issues flagged' : 'No photos captured yet';
+    ui.exceptions.hidden = !exceptions.length;
     ui.exceptions.replaceChildren(...exceptions.map(({ photo, number, issue }) => {
         const li = document.createElement('li');
         const button = document.createElement('button');
@@ -353,69 +343,123 @@ function renderExceptions(photos) {
     }));
     ui.reviewStatus.textContent = unchecked
         ? !window.isAPIKeyConfigured() ? 'Configure OpenAI to check your saved photos.'
-            : !navigator.onLine ? 'AI labeling will resume when you reconnect.'
-                : aiJobs.size ? 'Photo checks are running.' : 'Some photo checks are unavailable. Check OpenAI settings and reopen review to retry.'
+            : !navigator.onLine ? 'Reconnect to finish checking your photos.'
+                : aiJobs.size || checkingPhotos ? '' : 'Some photo checks didn’t finish. Reopen Review to retry.'
         : '';
+    updateReviewAttention();
 }
 
-function renderOrganizer(photos) {
-    ui.photoOrganizer.replaceChildren(...photos.map(photo => {
-        const row = document.createElement('div');
-        row.className = 'organize-photo';
+function updateReviewAttention() {
+    ui.reviewAttention.hidden = ui.exceptions.hidden && ui.reviewFollowups.hidden &&
+        ui.reviewLocationPrompt.hidden && !ui.reviewStatus.textContent;
+}
+
+let openedReviewPhoto;
+function renderReviewThumbnails(photos) {
+    ui.reviewThumbnails.replaceChildren(...photos.map(photo => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'review-thumbnail';
         if (photo.thumbnail) {
-            const thumbnail = document.createElement('img');
-            thumbnail.src = photo.thumbnail;
-            thumbnail.alt = '';
-            row.append(thumbnail);
+            const image = document.createElement('img');
+            image.src = photo.thumbnail;
+            image.alt = '';
+            button.append(image);
         }
-        const label = document.createElement('label');
-        label.textContent = photo.guidedLabel || photo.label;
-        const select = document.createElement('select');
-        select.setAttribute('aria-label', 'Move ' + label.textContent);
-        const choices = items();
-        if (!choices.some(item => item.id === photo.fieldCaptureShot)) {
-            select.add(new Option(subjectFor(photo.fieldCaptureShot).label, photo.fieldCaptureShot));
-        }
-        for (const item of choices) select.add(new Option(photoLabel(item), item.id));
-        select.value = photo.fieldCaptureShot;
-        select.onchange = () => {
-            const target = subjectFor(select.value);
-            try {
-                store.moveFieldPhoto(recordId, photo.id, {
-                    fieldCaptureShot: target.id, section: target.section,
-                    label: photoLabel(target), elevationKey: target.elevationKey
-                });
-                render();
-                void checkSavedPhotos();
-            } catch (error) {
-                select.value = photo.fieldCaptureShot;
-                ui.reviewStatus.textContent = error.message;
-            }
-        };
-        label.append(select);
-        row.append(label);
-        return row;
+        const caption = document.createElement('span');
+        caption.textContent = photo.guidedLabel || photo.label;
+        button.append(caption);
+        button.onclick = () => void openReviewPhoto(photo.id);
+        return button;
     }));
 }
 
-function renderPendingVoiceNotes() {
-    const notes = Object.values(store.get().observations).filter(note => note.audioPending);
-    ui.pendingVoiceNotes.replaceChildren(...notes.map(note => {
-        const row = document.createElement('p');
-        row.textContent = (note.location || 'Field note') + ' · Voice recording saved on this device';
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = 'Play';
-        button.onclick = async () => {
-            const blob = await store.readStoredAsset(note.audioKey);
-            if (!blob) return;
-            const url = URL.createObjectURL(blob);
-            const audio = new Audio(url);
-            audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
-            try { await audio.play(); }
-            catch { URL.revokeObjectURL(url); ui.reviewStatus.textContent = 'Unable to play the recording.'; }
-        };
-        row.append(' ', button);
+async function openReviewPhoto(id) {
+    const photo = store.get().photos[id];
+    if (!photo) return;
+    openedReviewPhoto = id;
+    const label = photo.guidedLabel || photo.label;
+    ui.reviewPhotoTitle.textContent = label;
+    ui.reviewPhotoImage.alt = label;
+    if (photo.thumbnail) ui.reviewPhotoImage.src = photo.thumbnail;
+    else ui.reviewPhotoImage.removeAttribute('src');
+    ui.reviewPhotoStatus.textContent = '';
+    const choices = items();
+    ui.reviewPhotoLocation.replaceChildren(...choices.map(item => new Option(photoLabel(item), item.id)));
+    if (!choices.some(item => item.id === photo.fieldCaptureShot)) {
+        ui.reviewPhotoLocation.insertBefore(new Option(subjectFor(photo.fieldCaptureShot).label, photo.fieldCaptureShot),
+            ui.reviewPhotoLocation.firstChild);
+    }
+    ui.reviewPhotoLocation.value = photo.fieldCaptureShot;
+    if (!ui.reviewPhotoDialog.open) ui.reviewPhotoDialog.showModal();
+    try {
+        const original = await store.getPhoto(id);
+        if (original && openedReviewPhoto === id && ui.reviewPhotoDialog.open) ui.reviewPhotoImage.src = original;
+    } catch { /* A saved thumbnail remains available. */ }
+}
+
+ui.reviewPhotoLocation.onchange = () => {
+    const photo = store.get().photos[openedReviewPhoto];
+    const target = subjectFor(ui.reviewPhotoLocation.value);
+    if (!photo || photo.fieldCaptureShot === target.id) return;
+    try {
+        store.moveFieldPhoto(recordId, openedReviewPhoto, {
+            fieldCaptureShot: target.id, section: target.section,
+            label: photoLabel(target), elevationKey: target.elevationKey
+        });
+        ui.reviewPhotoTitle.textContent = photoLabel(target);
+        ui.reviewPhotoImage.alt = photoLabel(target);
+        ui.reviewPhotoStatus.textContent = 'Location saved.';
+        render();
+        void checkSavedPhotos();
+    } catch (error) {
+        ui.reviewPhotoLocation.value = photo.fieldCaptureShot;
+        ui.reviewPhotoStatus.textContent = error.message;
+    }
+};
+ui.reviewPhotoDialog.addEventListener('close', () => {
+    openedReviewPhoto = undefined;
+    ui.reviewPhotoImage.removeAttribute('src');
+});
+ui.reviewLocationPrompt.onclick = () => {
+    const photo = savedPhotos().find(item => item.fieldCaptureShot === automatic.id);
+    if (photo) void openReviewPhoto(photo.id);
+};
+
+function renderReviewNotes() {
+    const notes = Object.values(store.get().observations).filter(note => note.details?.trim() || note.audioPending);
+    ui.reviewNotes.hidden = !notes.length;
+    ui.reviewNoteList.replaceChildren(...notes.map(note => {
+        const row = document.createElement('article');
+        row.className = 'review-note';
+        if (note.location) {
+            const heading = document.createElement('h3');
+            heading.textContent = note.location;
+            row.append(heading);
+        }
+        const text = document.createElement('p');
+        text.textContent = note.details?.trim() || 'Voice recording saved on this device.';
+        row.append(text);
+        if (note.audioPending) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Play voice note';
+            button.onclick = async () => {
+                let url;
+                try {
+                    const blob = await store.readStoredAsset(note.audioKey);
+                    if (!blob) throw new Error();
+                    url = URL.createObjectURL(blob);
+                    const audio = new Audio(url);
+                    audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
+                    await audio.play();
+                } catch {
+                    if (url) URL.revokeObjectURL(url);
+                    text.textContent = 'Unable to play the saved recording.';
+                }
+            };
+            row.append(button);
+        }
         return row;
     }));
 }
@@ -651,7 +695,7 @@ async function checkPhoto(item, photo, context) {
                 ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
         });
         renderFieldEvidence();
-        if (reviewShown) renderOrganizer(savedPhotos());
+        if (reviewShown) renderReviewThumbnails(savedPhotos());
     } catch {
         if (navigator.onLine && store.get().id === recordId) {
             const prior = store.get().notes[key];
@@ -801,7 +845,7 @@ async function transcribeSavedNotes() {
     } finally {
         transcribing = false;
         renderVoiceSetup();
-        if (reviewShown) renderPendingVoiceNotes();
+        if (reviewShown) renderReviewNotes();
     }
 }
 
@@ -846,7 +890,7 @@ async function recordOfflineVoice(target, batch) {
                     ? 'Voice recording saved. Set up OpenAI to transcribe it.'
                     : 'Voice recording saved on this device.';
                 renderVoiceSetup();
-                if (reviewShown) renderPendingVoiceNotes();
+                if (reviewShown) renderReviewNotes();
                 void transcribeSavedNotes();
             } catch (error) { ui.voiceStatus.textContent = error.message; }
         };
@@ -1112,12 +1156,10 @@ function bindDictation(button, status, save, onUnavailable) {
     button.onclick = () => {
         if (recognition || recording) {
             if (button === voiceButton || (recording && button === ui.voice)) {
-                countTap();
                 stopVoice();
             }
             return;
         }
-        countTap();
         if (button === ui.voice) {
             if (!clarifyingLocation && activeItem() === automatic) {
                 const record = store.get();
@@ -1301,10 +1343,6 @@ ui.backButton.onclick = () => {
     reviewShown = false;
     render();
 };
-document.addEventListener('click', event => {
-    const control = event.target.closest('button, input:not([type="file"]), summary, a');
-    if (control && control !== ui.shutter && control !== ui.voice && control !== ui.openingVoice && event.isTrusted) countTap();
-}, true);
 window.addEventListener('pagehide', () => {
     stopCamera();
     stopVoice();

@@ -83,12 +83,13 @@ const { chromium } = require('playwright');
         assert.equal(transcriptions, 0);
 
         await page.getByRole('button', { name: 'Review', exact: true }).click();
-        await page.getByText('AI labeling will resume when you reconnect.').waitFor();
-        await page.getByText('Organize photos', { exact: true }).click();
-        await page.getByRole('combobox', { name: 'Move Roof', exact: true }).selectOption('front-slope');
+        await page.getByText('Reconnect to finish checking your photos.').waitFor();
+        await page.locator('#reviewThumbnails').getByRole('button', { name: 'Roof', exact: true }).click();
+        await page.locator('#reviewPhotoLocation').selectOption('front-slope');
+        await page.locator('#reviewPhotoDialog').getByRole('button', { name: 'Close' }).click();
         await page.reload();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
-        await page.getByText('Front slope · Voice recording saved on this device', { exact: false }).waitFor();
+        await page.locator('#reviewNoteList').getByText('Voice recording saved on this device.', { exact: true }).waitFor();
         assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos).at(-1).label), 'Roof · Front slope');
         await context.setOffline(false);
         await page.waitForFunction(() => {
@@ -121,7 +122,6 @@ const { chromium } = require('playwright');
         await page.locator('#progressText').getByText('4 photos captured').waitFor();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         const assumption = 'Roof: assumed gable based on photos of the front and rear slopes.';
-        await page.getByText(assumption, { exact: true }).waitFor();
         await page.getByRole('link', { name: 'Open inspection record' }).click();
         await page.locator('#reportRoofForm').getByText(assumption, { exact: true }).waitFor();
 
@@ -131,6 +131,7 @@ const { chromium } = require('playwright');
         await upload('right.png');
         await page.locator('#progressText').getByText('5 photos captured').waitFor();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.getByRole('link', { name: 'Open inspection record' }).click();
         assert.equal(await page.getByText(assumption, { exact: true }).count(), 0);
         assert.deepEqual(errors, []);
         console.log('Offline reload, uploads, reassignment, recorded voice and reconnect labeling passed.');
