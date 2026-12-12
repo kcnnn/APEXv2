@@ -43,7 +43,7 @@ const { chromium } = require('playwright');
                 assert.ok(request.text.format.schema.properties.visibleRoom.enum.includes('water-bathroom'));
                 assert.ok(!request.text.format.schema.properties.visibleRoom.enum.includes('water-hall-bathroom'));
                 locationChecks++;
-                result = locationChecks === 1
+                result = locationChecks === 2
                     ? { ...result, visibleRoom: 'water-bathroom', view: 'Overview', waterEvidence: ['overview'] }
                     : { ...result, visibleRoom: '', subject: 'Door casing', waterEvidence: [] };
             } else if (evidence.capturePurpose === 'water-moisture') {
@@ -84,6 +84,10 @@ const { chromium } = require('playwright');
                 .map(photo => record.observations[photo.fieldCaptureNoteId]?.details);
         });
         assert.deepEqual(photoNotes, observations);
+        const cameraGroups = await page.evaluate(() => Object.values(InspectionStore.get().photos)
+            .map(photo => photo.fieldWaterCaptureGroup));
+        assert.ok(cameraGroups[0]);
+        assert.deepEqual(cameraGroups, [cameraGroups[0], cameraGroups[0]]);
 
         const followups = page.locator('#fieldFollowups');
         for (const prompt of [/reported leak source/, /moisture meter/, /cabinet hinge/, /drawer box/, /baseboard profile/, /door casing profile/, /wall texture/]) {
@@ -168,18 +172,50 @@ const { chromium } = require('playwright');
             InspectionStore.note('fieldCapture', { loss: 'water', active: 'auto', locationWorkflow: 'automatic' });
             const canvas = document.createElement('canvas');
             const image = canvas.toDataURL('image/png');
-            for (const id of ['saved-overview', 'saved-detail']) {
+            for (const [id, group] of [
+                ['detail-before', 'camera-1'], ['saved-overview', 'camera-1'], ['detail-after', 'camera-1'],
+                ['older-detail-one', undefined], ['older-detail-two', undefined]
+            ]) {
                 await InspectionStore.recordPhoto('Miscellaneous', 'Unlocated photo', image, {
-                    id, fieldCaptureShot: 'auto'
+                    id, fieldCaptureShot: 'auto', fieldWaterCaptureGroup: group
                 });
             }
         });
         await page.reload();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await thumbnails.getByRole('button', { name: 'Bathroom · Overview', exact: true }).waitFor();
-        await page.getByRole('button', { name: 'Confirm photo locations' }).waitFor();
-        assert.equal(await thumbnails.getByRole('button', { name: 'Unlocated photo', exact: true }).count(), 1);
-        assert.equal(locationChecks, 2);
+        await page.waitForFunction(() => {
+            const record = InspectionStore.get();
+            return ['detail-before', 'detail-after'].every(id => record.photos[id].fieldCaptureShot === 'water-bathroom');
+        });
+        const assign = page.getByRole('button', { name: 'Assign 2 photos', exact: true });
+        await assign.waitFor();
+        assert.equal(await page.getByLabel('Assign unlocated photos to a room').inputValue(), 'water-bathroom');
+        assert.equal(await thumbnails.getByRole('button', { name: 'Unlocated photo', exact: true }).count(), 2);
+        await assign.click();
+        await page.getByRole('button', { name: 'Confirm photo locations' }).waitFor({ state: 'hidden' });
+        assert.equal(await thumbnails.getByRole('button', { name: 'Bathroom · Door casing', exact: true }).count(), 4);
+        assert.equal(locationChecks, 5);
+
+        await page.evaluate(async () => {
+            InspectionStore.startNew();
+            InspectionStore.note('fieldCapture', { loss: 'water', active: 'auto', locationWorkflow: 'automatic' });
+            const image = document.createElement('canvas').toDataURL('image/png');
+            for (const [id, room, label] of [
+                ['bathroom', 'water-bathroom', 'Bathroom'],
+                ['ambiguous-detail', 'auto', 'Unlocated photo'],
+                ['kitchen', 'water-kitchen', 'Kitchen']
+            ]) {
+                await InspectionStore.recordPhoto('Miscellaneous', label, image, {
+                    id, fieldCaptureShot: room, fieldWaterCaptureGroup: 'multi-room-camera'
+                });
+            }
+        });
+        await page.reload();
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await thumbnails.getByRole('button', { name: 'Unlocated photo', exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => InspectionStore.get().photos['ambiguous-detail'].fieldCaptureShot), 'auto');
+        assert.equal(locationChecks, 6);
         assert.deepEqual(errors, []);
     } finally {
         await browser.close();

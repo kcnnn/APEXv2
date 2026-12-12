@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=15">
+    <link rel="stylesheet" href="inspection-capture.css?v=16">
 </head>
 <body>
     <main>
@@ -113,6 +113,11 @@
                 <ul id="exceptions" hidden></ul>
                 <div id="reviewFollowups" hidden><ul></ul></div>
                 <button id="reviewLocationPrompt" type="button" hidden>Confirm photo locations</button>
+                <form id="reviewAssignRoom" hidden>
+                    <label for="reviewRoomChoice">Assign unlocated photos to a room</label>
+                    <select id="reviewRoomChoice"><option value="">Choose room</option></select>
+                    <button id="reviewAssignRoomButton" type="submit" disabled>Assign photos</button>
+                </form>
                 <p id="reviewStatus" role="status"></p>
             </section>
             <a class="review-report-link" href="inspection-review.html">Open inspection record</a>
@@ -141,6 +146,6 @@
     </main>
     <script src="inspection-store.js?v=11"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=32"></script>
+    <script type="module" src="inspection-capture.js?v=33"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

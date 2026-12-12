@@ -50,6 +50,7 @@ let reviewShown = reviewRequested && !!subjectsByLoss[session.loss];
 if (reviewRequested && !reviewShown) location.replace('inspection-review.html');
 let stream;
 let cameraDictation;
+let waterCaptureGroup;
 let cameraVoiceActive = false;
 let opening = false;
 let preferDeviceCamera = false;
@@ -291,6 +292,16 @@ function renderFieldEvidence() {
     ui.photoLocationPrompt.hidden = !needsLocation || item !== automatic;
     ui.reviewLocationPrompt.hidden = !unlocated.length;
     if (reviewShown) {
+        const canAssignTogether = locatesWaterRoom(automatic) && unlocated.length > 1;
+        ui.reviewAssignRoom.hidden = !canAssignTogether;
+        if (canAssignTogether) {
+            if (!ui.reviewRoomChoice.value) {
+                const rooms = new Set(photos.map(photo => photo.fieldCaptureShot).filter(id => subjectFor(id).waterRoom));
+                if (rooms.size === 1) ui.reviewRoomChoice.value = [...rooms][0];
+            }
+            ui.reviewAssignRoomButton.textContent = 'Assign ' + unlocated.length + ' photos';
+            ui.reviewAssignRoomButton.disabled = !ui.reviewRoomChoice.value;
+        }
         renderTasks(ui.reviewFollowups, items()
             .flatMap(subject => fieldFollowups(subject, record, photos)));
         renderReviewNotes();
@@ -467,6 +478,70 @@ ui.reviewPhotoDialog.addEventListener('close', () => {
     openedReviewPhoto = undefined;
     ui.reviewPhotoImage.removeAttribute('src');
 });
+function assignWaterPhotoRoom(photo, room) {
+    const checkKey = 'fieldPhotoReview:' + photo.revision;
+    const record = store.get();
+    const check = record.notes[checkKey];
+    const canReuseReview = check?.subjectId === automatic.id && !check.failed && Array.isArray(check.waterEvidence);
+    const existingLabel = (photo.guidedLabel || photo.label || '').replace(/^Unlocated photo(?: · )?/, '');
+    const label = canReuseReview && check.waterSubject
+        ? waterRoomPhotoLabel(room, check.waterSubject, check.waterArea)
+        : [room.label, existingLabel].filter(Boolean).join(' · ');
+    store.moveFieldPhoto(recordId, photo.id, {
+        fieldCaptureShot: room.id, section: room.section, label, elevationKey: room.elevationKey
+    }, { keepNarration: true });
+    if (canReuseReview) {
+        store.note(checkKey, { ...check, subjectId: room.id, version: photoCheckVersion(room) });
+    }
+}
+
+function locateWaterCaptureGroups() {
+    if (store.get().id !== recordId) return;
+    const record = store.get();
+    const reviewedGroups = new Map();
+    const currentPhotos = savedPhotos();
+    const replaced = new Set(currentPhotos.map(photo => photo.fieldCaptureRetakeOf));
+    for (const photo of currentPhotos) {
+        const groupId = photo.fieldWaterCaptureGroup;
+        if (!groupId || groupId === waterCaptureGroup || replaced.has(photo.id)) continue;
+        if (!reviewedGroups.has(groupId)) reviewedGroups.set(groupId, []);
+        reviewedGroups.get(groupId).push(photo);
+    }
+    for (const photos of reviewedGroups.values()) {
+        const unlocated = photos.filter(photo => photo.fieldCaptureShot === automatic.id);
+        const rooms = new Set(photos.map(photo => photo.fieldCaptureShot).filter(id => subjectFor(id).waterRoom));
+        if (!unlocated.length || rooms.size !== 1) continue;
+        // Wait for a conflicting room to have a chance to be identified before assigning detail shots.
+        if (!unlocated.every(photo => {
+            const check = record.notes['fieldPhotoReview:' + photo.revision];
+            return check?.subjectId === automatic.id && check.version === photoCheckVersion(automatic) && !check.failed;
+        })) continue;
+        const room = subjectFor([...rooms][0]);
+        for (const photo of unlocated) assignWaterPhotoRoom(photo, room);
+    }
+}
+
+ui.reviewRoomChoice.append(...waterRooms.map(room => new Option(room.label, room.id)));
+ui.reviewRoomChoice.onchange = () => {
+    ui.reviewAssignRoomButton.disabled = !ui.reviewRoomChoice.value;
+};
+ui.reviewAssignRoom.onsubmit = event => {
+    event.preventDefault();
+    const room = subjectFor(ui.reviewRoomChoice.value);
+    if (!locatesWaterRoom(automatic) || !room.waterRoom || store.get().id !== recordId) return;
+    const record = store.get();
+    const photos = savedPhotos().filter(photo => needsRoomConfirmation(photo, record));
+    try {
+        for (const photo of photos) assignWaterPhotoRoom(photo, room);
+        ui.reviewRoomChoice.value = '';
+        render();
+        void checkSavedPhotos();
+    } catch (error) {
+        ui.reviewStatus.textContent = error.message;
+        updateReviewAttention();
+    }
+};
+
 ui.reviewLocationPrompt.onclick = () => {
     const record = store.get();
     const photo = savedPhotos().find(item => needsRoomConfirmation(item, record));
@@ -524,6 +599,7 @@ function renderReviewNotes() {
 
 function stopCamera() {
     if (cameraVoiceActive) stopVoice();
+    waterCaptureGroup = undefined;
     if (session.loss === 'water' && ui.voiceFallback.parentElement === ui.captureDock) {
         ui.typeVoiceNote.after(ui.voiceFallback);
         ui.voiceText.readOnly = false;
@@ -569,6 +645,7 @@ async function selectShot(item, photoId, followup) {
         const cameraRequest = navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
         if ((!followup || item.waterRoom) && !photoId) startCameraDictation(item);
         stream = await cameraRequest;
+        if (session.loss === 'water') waterCaptureGroup = crypto.randomUUID();
         ui.preview.srcObject = stream;
         renderCamera();
         revealCamera();
@@ -601,6 +678,7 @@ async function savePhoto(file, target, canvas, shot) {
     render();
     const returnToReview = !!retakeId;
     const task = activeFollowup;
+    const group = canvas ? waterCaptureGroup : undefined;
     const replaces = retakeId;
     try {
         const batch = shot?.batch || (target === automatic ? ensurePhotoBatch() : undefined);
@@ -626,6 +704,7 @@ async function savePhoto(file, target, canvas, shot) {
             : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(location);
         const saved = await store.recordPhoto(location.section, label, prepared.dataUrl, {
             id, fieldCaptureShot: location.id, elevationKey: location.elevationKey,
+            ...(group ? { fieldWaterCaptureGroup: group } : {}),
             ...(batch ? { fieldCaptureBatch: batch, fieldCaptureNoteId: batchNote?.id } : {}),
             qualityWarning, convertedFrom: prepared.convertedFrom,
             ...(task ? { fieldCaptureTask: task.kind, fieldCaptureDamage: task.target } : {}),
@@ -762,9 +841,9 @@ async function checkPhoto(item, photo, context) {
                 item = room;
             }
         }
-        const verifiedWater = new Set(item.waterRoom && !issue && Array.isArray(waterEvidence)
+        const verifiedWater = new Set(reviewWater && !issue && Array.isArray(waterEvidence)
             ? waterEvidence.filter(key => waterEvidenceKeys.includes(key)) : []);
-        const visibleSubject = item.waterRoom && allowedSubjects?.includes(subject)
+        const visibleSubject = reviewWater && allowedSubjects?.includes(subject)
             ? waterVisibleSubject(subject, verifiedWater) : '';
         if (!issue && Object.hasOwn(waterVisualPresence, visibleSubject)) {
             verifiedWater.add(waterVisualPresence[visibleSubject]);
@@ -796,7 +875,8 @@ async function checkPhoto(item, photo, context) {
             issue, context, subjectId: item.id, version: photoCheckVersion(item),
             downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
             downspoutSizeInches: measured ? downspoutSizeInches : priorSameArea ? prior.downspoutSizeInches ?? null : null,
-            ...(item.waterRoom ? { waterEvidence: [...verifiedWater] } : {}),
+            ...(reviewWater ? { waterEvidence: [...verifiedWater], waterSubject,
+                waterArea: waterPhotoAreas.includes(waterArea) ? waterArea : '' } : {}),
             documentedDamage: !issue && Array.isArray(documentedDamage)
                 ? reportedDamage.filter(target => documentedDamage.includes(target)) : []
         });
@@ -877,6 +957,7 @@ async function checkSavedPhotos(retry = false) {
                 }
             }
         }
+        if (locatesWaterRoom(automatic)) locateWaterCaptureGroups();
     } finally {
         checkingPhotos = false;
         renderFieldEvidence();
@@ -1689,7 +1770,11 @@ ui.shutter.onclick = () => {
     }, 'image/jpeg', .95);
 };
 ui.openCamera.onclick = () => selectShot(activeItem(), retakeId, activeFollowup);
-ui.closeCamera.onclick = () => { stopCamera(); renderFieldEvidence(); };
+ui.closeCamera.onclick = () => {
+    stopCamera();
+    renderFieldEvidence();
+    if (locatesWaterRoom(automatic)) void checkSavedPhotos();
+};
 ui.deviceCamera.onclick = () => openPicker(ui.nativePhoto);
 ui.addPhoto.onclick = () => openPicker(ui.filePhoto);
 for (const input of [ui.nativePhoto, ui.filePhoto]) {
