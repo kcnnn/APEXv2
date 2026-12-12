@@ -23,6 +23,8 @@ const { chromium } = require('playwright');
             };
         });
         let readable = false;
+        let casingMatches = false;
+        let regularResult;
         await page.route('https://api.openai.com/v1/responses', route => {
             const request = route.request().postDataJSON();
             if (request.input[0].content[0].text === 'Expected subject: Risk') {
@@ -31,13 +33,21 @@ const { chromium } = require('playwright');
             const evidence = JSON.parse(request.input[0].content[1].text);
             assert.match(request.instructions, /moisture meter display with a legible reading/i);
             assert.ok(request.text.format.schema.properties.waterEvidence.items.enum.includes('texture'));
-            const tags = evidence.capturePurpose === 'water-moisture' ? (readable ? ['moisture'] : [])
-                : ['water-baseboard', 'water-casing'].includes(evidence.capturePurpose)
-                    ? [evidence.capturePurpose.slice('water-'.length)]
-                    : ['cabinet-present', 'baseboard-present', 'wall-present'];
+            let result = {
+                issue: '', view: '', subject: '', waterArea: '',
+                waterEvidence: ['cabinet-present', 'baseboard-present', 'wall-present']
+            };
+            if (evidence.capturePurpose === 'water-moisture') {
+                result = { ...result, waterArea: 'Under-sink cabinet', subject: 'Moisture meter reading',
+                    waterEvidence: readable ? ['moisture'] : [] };
+            } else if (evidence.capturePurpose === 'water-casing') {
+                result = casingMatches ? { ...result, waterEvidence: ['casing'] } :
+                    { ...result, issue: 'Photo may show a different subject', subject: 'Wall', waterEvidence: [] };
+            } else if (regularResult) {
+                result = { ...result, ...regularResult };
+            }
             return route.fulfill({ json: { output_text: JSON.stringify({
-                issue: '', view: '', subject: evidence.capturePurpose === 'water-casing' ? 'Door casing measurement' : '',
-                waterEvidence: evidence.capturePurpose === 'water-casing' ? [] : tags, downspoutVisible: false, downspoutSizeInches: null, documentedDamage: []
+                ...result, downspoutVisible: false, downspoutSizeInches: null, documentedDamage: []
             }) } });
         });
         await page.goto((process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html');
@@ -87,14 +97,42 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Take photo', exact: true }).click();
         await page.waitForFunction(() => Object.values(InspectionStore.get().notes).some(check =>
             check?.waterEvidence?.includes('moisture')));
-        await followups.getByRole('button', { name: /baseboard profile/ }).click();
-        await page.getByRole('button', { name: 'Take photo', exact: true }).click();
-        await page.waitForFunction(() => Object.values(InspectionStore.get().notes).some(check =>
-            check?.waterEvidence?.includes('baseboard')));
+        await page.getByRole('button', { name: 'Stop voice note' }).click();
+        const shutter = page.getByRole('button', { name: 'Take photo', exact: true });
+        const takeRegularPhoto = async result => {
+            const before = await page.evaluate(() => Object.keys(InspectionStore.get().photos).length);
+            regularResult = result;
+            await shutter.click();
+            await page.waitForFunction(previousCount => {
+                const record = InspectionStore.get();
+                const photos = Object.values(record.photos);
+                const photo = photos.at(-1);
+                return photos.length > previousCount && !photo.fieldCaptureTask && !!record.notes['fieldPhotoReview:' + photo.revision];
+            }, before);
+        };
+        const baseboard = followups.getByRole('button', { name: /baseboard profile/ });
+        await takeRegularPhoto({ subject: 'Baseboard measurement', waterEvidence: ['baseboard-present'] });
+        await baseboard.waitFor();
+        await takeRegularPhoto({ issue: 'Photo appears blurry', waterEvidence: ['baseboard'] });
+        await baseboard.waitFor();
+        await takeRegularPhoto({ subject: 'Baseboard measurement', waterEvidence: ['baseboard'] });
+        await baseboard.waitFor({ state: 'hidden' });
+
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         const review = page.locator('#reviewFollowups');
-        await review.getByRole('button', { name: /Hall bathroom · .*door casing profile/ }).click();
-        await page.getByRole('button', { name: 'Take photo', exact: true }).click();
+        const thumbnails = page.locator('#reviewThumbnails');
+        await thumbnails.getByRole('button', { name: 'Hall bathroom · Baseboard · Tape measure', exact: true }).waitFor();
+        await thumbnails.getByRole('button', { name: 'Hall bathroom · Cabinet · Under sink · Moisture meter', exact: true }).last().waitFor();
+        await page.locator('#exceptions').getByText('Photo appears blurry').waitFor();
+        const casing = review.getByRole('button', { name: /Hall bathroom · .*door casing profile/ });
+        await casing.click();
+        await shutter.click();
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.locator('#exceptions').getByText('Photo may show a different subject').waitFor();
+        await thumbnails.getByRole('button', { name: 'Hall bathroom · Wall', exact: true }).last().waitFor();
+        casingMatches = true;
+        await casing.click();
+        await shutter.click();
         await page.waitForFunction(() => Object.values(InspectionStore.get().notes).some(check =>
             check?.waterEvidence?.includes('casing')));
         await page.getByRole('button', { name: 'Review', exact: true }).click();
@@ -105,14 +143,14 @@ const { chromium } = require('playwright');
 
         // A saved casing photo can be confirmed by the adjuster if the AI check is unavailable.
         await page.evaluate(() => {
-            const photo = Object.values(InspectionStore.get().photos).find(photo => photo.fieldCaptureTask === 'water-casing');
+            const photo = Object.values(InspectionStore.get().photos).findLast(photo => photo.fieldCaptureTask === 'water-casing');
             const key = 'fieldPhotoReview:' + photo.revision;
             InspectionStore.note(key, { ...InspectionStore.get().notes[key], waterEvidence: [] });
         });
         await page.getByRole('button', { name: 'Back to capture' }).click();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await review.getByRole('button', { name: /door casing profile/ }).waitFor();
-        await page.locator('#reviewThumbnails').getByRole('button', { name: 'Hall bathroom · Door casing measurement' }).click();
+        await page.locator('#reviewThumbnails').getByRole('button', { name: 'Hall bathroom · Door casing · Tape measure' }).click();
         await page.getByLabel('Confirm what is readable in this photo').selectOption('casing');
         await page.getByRole('button', { name: 'Confirm evidence' }).click();
         await page.getByRole('button', { name: 'Close', exact: true }).click();
