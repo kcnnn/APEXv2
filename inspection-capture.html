@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
     <link rel="stylesheet" href="apex-ui.css">
-    <link rel="stylesheet" href="inspection-capture.css?v=22">
+    <link rel="stylesheet" href="inspection-capture.css?v=23">
 </head>
 <body>
     <main>
@@ -49,13 +49,14 @@
                 <div class="camera-stage">
                     <div id="cameraPanel" hidden>
                         <video id="preview" autoplay muted playsinline aria-label="Camera preview"></video>
+                        <button id="closeCamera" type="button"><span class="screen-reader-only">Close camera</span></button>
                     </div>
                     <div class="camera-actions">
                         <strong id="cameraTarget"></strong>
                         <button id="openCamera" class="primary icon camera-icon" type="button">Open camera</button>
                         <div id="shutterActions" class="shutter-actions" hidden>
+                            <img id="retakeReference" alt="Original photo" hidden>
                             <button id="shutter" class="shutter" type="button" disabled><span class="screen-reader-only">Take photo</span></button>
-                            <button id="closeCamera" type="button"><span class="screen-reader-only">Close camera</span></button>
                         </div>
                         <div class="capture-controls">
                             <button id="voice" class="icon mic-icon" type="button">Start voice note</button>
@@ -159,12 +160,19 @@
                 <button id="cancelSection" type="button">Cancel</button>
             </div>
         </dialog>
-        <dialog id="reviewPhotoDialog" aria-labelledby="reviewPhotoTitle">
+        <dialog id="reviewPhotoDialog" aria-labelledby="reviewPhotoTitle reviewPhotoNumber" aria-describedby="reviewPhotoIssue">
             <div class="capture-heading">
-                <h2 id="reviewPhotoTitle"></h2>
+                <div>
+                    <small id="reviewPhotoNumber"></small>
+                    <h2 id="reviewPhotoTitle"></h2>
+                </div>
                 <form method="dialog"><button type="submit">Close</button></form>
             </div>
             <img id="reviewPhotoImage" alt="">
+            <div class="review-photo-actions">
+                <p id="reviewPhotoIssue"></p>
+                <button id="retakePhoto" type="button" class="primary icon camera-icon">Retake</button>
+            </div>
             <p id="reviewPhotoStatus" role="status"></p>
             <label for="reviewPhotoLocation">Photo location</label>
             <select id="reviewPhotoLocation"></select>
@@ -184,6 +192,6 @@
     </main>
     <script src="inspection-store.js?v=16"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=45"></script>
+    <script type="module" src="inspection-capture.js?v=46"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

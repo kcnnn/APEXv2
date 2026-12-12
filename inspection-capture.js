@@ -69,7 +69,7 @@ let stopRequested = false;
 let voiceButton;
 let speechStopTimer;
 let fileTarget;
-let retakeId;
+let retake;
 let activeFollowup;
 let lastFieldNoteId;
 let editingFieldNoteId;
@@ -122,7 +122,7 @@ const photoLabel = item => hailSlopes.includes(item) || (session.loss === 'hail'
 const activeItem = () => subjectFor(session.active);
 const currentSection = () => activeItem() === automatic ? session.waterRoom : session.active;
 const lockSection = item => session.activeSection === item.id ? { ...item, lockedSection: true } : item;
-const fieldPhotos = (includePending = false) => Object.entries(store.get().photos)
+const fieldPhotos = (includePending = false, record = store.get()) => Object.entries(record.photos)
     .filter(([, photo]) => photo.fieldCaptureShot && (photo.storageStatus === 'saved' ||
         (includePending && photo.storageStatus === 'saving')))
     .map(([id, photo]) => ({ ...photo, id }));
@@ -138,12 +138,15 @@ function cameraFrameReady() {
 }
 
 function renderCamera() {
+    ui.capture.toggleAttribute('data-retake', !!retake);
+    if (!retake) ui.retakeReference.removeAttribute('src');
+    ui.reviewButton.textContent = retake ? 'Cancel retake' : 'Review';
     ui.captureDock.toggleAttribute('data-live', !!stream);
     ui.cameraPanel.hidden = !stream;
     ui.shutterActions.hidden = !stream;
     ui.openCamera.hidden = !!stream;
     ui.openCamera.disabled = opening || savingSingle || ui.voice.hasAttribute('data-finishing');
-    ui.cameraTarget.textContent = activeFollowup?.text ||
+    ui.cameraTarget.textContent = retake ? 'Retake photo ' + retake.number + ' · ' + reviewLabel(retake) : activeFollowup?.text ||
         (currentSection() ? photoLabel(subjectFor(currentSection())) : '');
     ui.shutter.disabled = savingSingle || pendingPhotos >= maxPendingPhotos || !cameraFrameReady();
     ui.closeCamera.disabled = savingSingle;
@@ -220,10 +223,7 @@ function render() {
     ui.voice.disabled = ui.voice.hasAttribute('data-finishing') || (!SpeechRecognition && !offlineRecordingAvailable());
 
     renderFieldEvidence();
-    if (reviewShown) {
-        renderExceptions(photos);
-        renderReviewThumbnails(photos);
-    }
+    if (reviewShown) renderPhotoReview();
 }
 
 function renderSectionPicker(photos) {
@@ -260,7 +260,7 @@ function changeCaptureSection(item) {
         if (item.waterRoom) session.waterRoom = item.id;
     }
     session.active = item.id;
-    retakeId = undefined;
+    retake = undefined;
     lastFieldNoteId = editingFieldNoteId = fieldNoteBatch = undefined;
     clarifyingLocation = false;
     ui.voiceText.value = '';
@@ -431,36 +431,55 @@ function needsRoomConfirmation(photo, record) {
     return check?.subjectId === automatic.id && check.version === photoCheckVersion(automatic);
 }
 
-function renderExceptions(photos) {
-    const record = store.get();
-    const checks = record.notes;
-    const exceptions = [];
+// Numbers are section-relative for display only. The stored ID links each
+// warning, preview and retake even when background checks change a label.
+function reviewPhotos(record) {
+    const photos = fieldPhotos(false, record);
     const retaken = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
     const counts = new Map();
-    let unchecked = 0;
-    for (const photo of photos) {
+    return photos.map(photo => {
         const subject = photo.fieldCaptureShot;
         const number = (counts.get(subject) || 0) + 1;
         counts.set(subject, number);
-        if (subject === risk.id || retaken.has(photo.id)) continue;
-        const check = checks['fieldPhotoReview:' + photo.revision];
+        const check = record.notes['fieldPhotoReview:' + photo.revision];
         const label = photo.guidedLabel || photo.label;
         const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (check?.subjectId === subject ? check.issue : '');
-        if ((subject !== automatic.id || locatesWaterRoom(automatic)) &&
-            (check?.subjectId !== subject || check.failed || check.version !== photoCheckVersion(subjectFor(subject)))) unchecked++;
-        if (issue) exceptions.push({ photo, number, issue });
-    }
+        const replaced = retaken.has(photo.id);
+        const active = !replaced && subject !== risk.id;
+        const unchecked = active && (subject !== automatic.id || locatesWaterRoom(automatic)) &&
+            (check?.subjectId !== subject || check.failed || check.version !== photoCheckVersion(subjectFor(subject)));
+        return { ...photo, number, replaced, issue: active ? issue : '', unchecked };
+    });
+}
+
+function reviewLabel(photo) {
+    return photo.guidedLabel || photo.label || subjectFor(photo.fieldCaptureShot).label;
+}
+
+function renderPhotoReview() {
+    const record = store.get();
+    const photos = reviewPhotos(record);
+    const exceptions = photos.filter(photo => photo.issue);
+    const unchecked = photos.filter(photo => photo.unchecked).length;
     ui.exceptions.hidden = !exceptions.length;
-    ui.exceptions.replaceChildren(...exceptions.map(({ photo, number, issue }) => {
+    ui.exceptions.replaceChildren(...exceptions.map(photo => {
         const li = document.createElement('li');
         const button = document.createElement('button');
+        const image = document.createElement('img');
+        image.alt = '';
+        if (photo.thumbnail) image.src = photo.thumbnail;
+        else void store.getPhoto(photo.id).then(original => {
+            if (original && image.isConnected) image.src = original;
+        }).catch(() => { /* The label still opens the viewer. */ });
+        const caption = document.createElement('span');
         const detail = document.createElement('small');
-        const item = subjectFor(photo.fieldCaptureShot);
         button.type = 'button';
-        button.textContent = (photo.guidedLabel || photo.label || item.label) + ' · Photo ' + number;
-        detail.textContent = issue;
-        button.append(detail);
-        button.onclick = () => selectShot(item, photo.id);
+        button.setAttribute('aria-haspopup', 'dialog');
+        caption.textContent = reviewLabel(photo) + ' · Photo ' + photo.number;
+        detail.textContent = photo.issue;
+        caption.append(detail);
+        button.append(image, caption);
+        button.onclick = () => void openReviewPhoto(photo.id);
         li.append(button);
         return li;
     }));
@@ -477,6 +496,7 @@ function renderExceptions(photos) {
         }
     }
     updateReviewAttention();
+    renderReviewThumbnails(photos, record);
 }
 
 function updateReviewAttention() {
@@ -488,12 +508,14 @@ function updateReviewAttention() {
 ui.retryReview.onclick = () => void checkSavedPhotos(true);
 
 let openedReviewPhoto;
-function renderReviewThumbnails(photos) {
-    const record = store.get();
-    const opened = record.photos[openedReviewPhoto];
-    if (opened && ui.reviewPhotoDialog.open && ui.photoDetail.value === ui.photoDetail.defaultValue) {
-        if (ui.reviewPhotoLocation.value !== opened.fieldCaptureShot) showReviewLocation(opened);
-        if (ui.reviewPhotoTitle.textContent !== (opened.guidedLabel || opened.label)) showReviewLabel(opened);
+function renderReviewThumbnails(photos, record) {
+    const opened = photos.find(photo => photo.id === openedReviewPhoto);
+    if (opened && ui.reviewPhotoDialog.open) {
+        showReviewIssue(opened);
+        if (ui.photoDetail.value === ui.photoDetail.defaultValue) {
+            if (ui.reviewPhotoLocation.value !== opened.fieldCaptureShot) showReviewLocation(opened);
+            if (ui.reviewPhotoTitle.textContent !== reviewLabel(opened)) showReviewLabel(opened);
+        }
     }
     const groups = new Map();
     for (const photo of photos) {
@@ -504,6 +526,12 @@ function renderReviewThumbnails(photos) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'review-thumbnail';
+        button.setAttribute('aria-haspopup', 'dialog');
+        const number = document.createElement('small');
+        number.textContent = reviewNumber(photo);
+        number.setAttribute('aria-hidden', 'true');
+        button.setAttribute('aria-description', [number.textContent, photo.issue].filter(Boolean).join('. '));
+        button.toggleAttribute('data-flagged', !!photo.issue);
         if (photo.thumbnail) {
             const image = document.createElement('img');
             image.src = photo.thumbnail;
@@ -513,8 +541,8 @@ function renderReviewThumbnails(photos) {
         const caption = document.createElement('span');
         const locating = photo.fieldCaptureShot === automatic.id && locatesWaterRoom(automatic) &&
             !needsRoomConfirmation(photo, record);
-        caption.textContent = locating ? 'Checking room…' : photo.guidedLabel || photo.label;
-        button.append(caption);
+        caption.textContent = locating ? 'Checking room…' : reviewLabel(photo);
+        button.append(number, caption);
         button.onclick = () => void openReviewPhoto(photo.id);
         return button;
     };
@@ -537,8 +565,18 @@ function photoDetail(photo) {
     return label.startsWith(location + ' · ') ? label.slice(location.length + 3) : label;
 }
 
+function reviewNumber(photo) {
+    return 'Photo ' + photo.number + (photo.replaced ? ' · Retaken' : '');
+}
+
+function showReviewIssue(photo) {
+    ui.reviewPhotoNumber.textContent = reviewNumber(photo);
+    ui.reviewPhotoIssue.textContent = photo.issue || '';
+    ui.retakePhoto.hidden = photo.replaced || photo.fieldCaptureShot === risk.id;
+}
+
 function showReviewLabel(photo) {
-    const label = photo.guidedLabel || photo.label;
+    const label = reviewLabel(photo);
     ui.reviewPhotoTitle.textContent = label;
     ui.reviewPhotoImage.alt = label;
     ui.detailForm.hidden = photo.fieldCaptureShot === automatic.id;
@@ -569,20 +607,39 @@ ui.detailForm.onsubmit = event => {
 };
 
 async function openReviewPhoto(id) {
-    const photo = store.get().photos[id];
+    const photo = reviewPhotos(store.get()).find(entry => entry.id === id);
     if (!photo) return;
     openedReviewPhoto = id;
+    showReviewIssue(photo);
     showReviewLabel(photo);
     if (photo.thumbnail) ui.reviewPhotoImage.src = photo.thumbnail;
     else ui.reviewPhotoImage.removeAttribute('src');
     ui.reviewPhotoStatus.textContent = '';
     showReviewLocation(photo);
     if (!ui.reviewPhotoDialog.open) ui.reviewPhotoDialog.showModal();
+    ui.reviewPhotoDialog.scrollTop = 0;
     try {
         const original = await store.getPhoto(id);
         if (original && openedReviewPhoto === id && ui.reviewPhotoDialog.open) ui.reviewPhotoImage.src = original;
     } catch { /* A saved thumbnail remains available. */ }
+    if (openedReviewPhoto === id && ui.reviewPhotoDialog.open && !ui.reviewPhotoImage.hasAttribute('src')) {
+        ui.reviewPhotoStatus.textContent = 'Photo preview unavailable on this device.';
+    }
 }
+
+ui.retakePhoto.onclick = () => {
+    const record = store.get();
+    const photo = reviewPhotos(record).find(entry => entry.id === openedReviewPhoto);
+    if (record.id !== recordId || !photo || photo.replaced || photo.fieldCaptureShot === risk.id) {
+        ui.reviewPhotoStatus.textContent = 'This photo is no longer available to retake.';
+        return;
+    }
+    const reference = photo.thumbnail || ui.reviewPhotoImage.getAttribute('src');
+    ui.retakeReference.hidden = !reference;
+    if (reference) ui.retakeReference.src = reference;
+    ui.reviewPhotoDialog.close();
+    void selectShot(subjectFor(photo.fieldCaptureShot), photo);
+};
 
 function showReviewLocation(photo) {
     const choices = items();
@@ -779,25 +836,27 @@ function stopCamera() {
     renderCamera();
 }
 
-async function selectShot(item, photoId, followup) {
+async function selectShot(item, original, followup) {
     if (opening || savingSingle) return;
     reviewShown = false;
-    if (item.id !== session.active && session.activeSection && !photoId) {
+    if (item.id !== session.active && session.activeSection && !original) {
         const previous = session.active;
         changeCaptureSection(item);
         if (session.active === previous) return;
     }
-    retakeId = photoId;
+    retake = original;
     activeFollowup = followup;
-    if (session.active !== item.id) {
+    if (!original && session.active !== item.id) {
         lastFieldNoteId = undefined;
         if (editingFieldNoteId && !clarifyingLocation) {
             editingFieldNoteId = undefined;
             ui.voiceText.value = '';
         }
     }
-    session.active = item.id;
-    persist();
+    if (!original) {
+        session.active = item.id;
+        persist();
+    }
     ui.captureStatus.textContent = '';
     ui.deviceCamera.hidden = true;
     render();
@@ -817,7 +876,7 @@ async function selectShot(item, photoId, followup) {
             audio: false,
             video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
         });
-        if ((!followup || item.waterRoom) && !photoId) startCameraDictation(item);
+        if ((!followup || item.waterRoom) && !original) startCameraDictation(item);
         stream = await cameraRequest;
         const video = stream.getVideoTracks()[0];
         video.onmute = video.onunmute = renderCamera;
@@ -848,24 +907,47 @@ function revealCamera() {
     if (dock.top < 0 || dock.bottom > viewportHeight) ui.captureDock.scrollIntoView({ block: 'start' });
 }
 
+// Retaking a photo is temporary. It never changes the adjuster's current room.
+function captureTarget() {
+    return retake ? subjectFor(retake.fieldCaptureShot) : lockSection(activeItem());
+}
+
 function openPicker(input) {
-    fileTarget = lockSection(activeItem());
+    fileTarget = captureTarget();
     if (fileTarget) input.click();
+}
+
+function retakeDetails(original, record) {
+    const source = record.photos[original.id];
+    if (source?.revision !== original.revision || source.fieldCaptureShot !== original.fieldCaptureShot ||
+        Object.values(record.photos).some(photo => photo.storageStatus === 'saved' && photo.fieldCaptureRetakeOf === original.id)) {
+        throw new Error('The original photo changed. Return to review and choose the photo again.');
+    }
+    // Keep the subject and narration. Readings and evidence must come from the new frame.
+    const label = reviewLabel(source)
+        .replace(/ · [\d.]+-inch downspout · Measurement$/i, ' · Downspout')
+        .replace(/ · (Baseboard|Door casing) measurement$/i, ' · $1');
+    const edited = source.guidedLabelEdited && label === source.guidedLabel && !record.notes['waterEvidenceConfirmed:' + source.revision];
+    return {
+        fieldCaptureRetakeOf: original.id, label,
+        ...(edited ? { guidedLabel: label, guidedLabelEdited: true } : {}),
+        fieldCaptureNoteId: source.fieldCaptureNoteId, fieldCaptureNarrated: source.fieldCaptureNarrated,
+        fieldCaptureTask: source.fieldCaptureTask, fieldCaptureDamage: source.fieldCaptureDamage
+    };
 }
 
 async function savePhoto(file, target, canvas, shot) {
     if (savingSingle || !target || (!file && !canvas)) return;
-    const replaces = retakeId;
-    const returnToReview = !!replaces;
+    const original = retake;
     const task = activeFollowup;
     const frame = canvas;
     const group = frame ? waterCaptureGroup : undefined;
-    const exclusive = !frame || returnToReview || !!task;
+    const exclusive = !frame || !!original || !!task;
     if (exclusive) savingSingle = true;
     pendingPhotos++;
     try {
         ui.captureStatus.textContent = '';
-        const batch = shot?.batch || (target === automatic ? ensurePhotoBatch() : undefined);
+        const batch = shot?.batch || (!original && target === automatic ? ensurePhotoBatch() : undefined);
         let prepared;
         if (frame) {
             // The live preview is already decoded. Don't round-trip a large iPhone
@@ -891,22 +973,24 @@ async function savePhoto(file, target, canvas, shot) {
         // The small, optional quality-check canvas can fail even after the JPEG succeeded.
         let qualityWarning = '';
         try { qualityWarning = cameraPhotoWarning(canvas); } catch { /* Keep the original for review. */ }
-        if (store.get().id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
+        const record = store.get();
+        if (record.id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
         const id = 'field-photo:' + crypto.randomUUID();
-        const batchNote = batch && Object.values(store.get().observations)
+        const batchNote = batch && Object.values(record.observations)
             .reverse().find(note => note.fieldCaptureBatch === batch && note.details);
-        const location = batchNote ? subjectFor(batchNote.fieldCaptureShot) :
+        const replacement = original && retakeDetails(original, record);
+        const location = original ? target : batchNote ? subjectFor(batchNote.fieldCaptureShot) :
             target === automatic && session.loss === 'water' && session.waterRoom ? subjectFor(session.waterRoom) : target;
         const label = task?.kind.startsWith('water-') ? waterRoomPhotoLabel(target, waterVisibleSubject(task.label, new Set()))
             : task?.kind === 'measurement' ? target.label + ' · Downspout'
             : task?.kind === 'damage' ? store.damageCaptureLabel(photoLabel(target), task.target) : photoLabel(location);
-        const write = store.recordPhoto(location.section, label, prepared.dataUrl, {
+        const write = store.recordPhoto(location.section, replacement?.label || label, prepared.dataUrl, {
             id, fieldCaptureShot: location.id, elevationKey: location.elevationKey,
             ...(group ? { fieldWaterCaptureGroup: group } : {}),
             ...(batch ? { fieldCaptureBatch: batch, fieldCaptureNoteId: batchNote?.id } : {}),
             qualityWarning, convertedFrom: prepared.convertedFrom,
             ...(task ? { fieldCaptureTask: task.kind, fieldCaptureDamage: task.target } : {}),
-            ...(replaces ? { fieldCaptureRetakeOf: replaces } : {})
+            ...replacement
         }, frame);
         if (frame) ui.deviceCamera.hidden = true;
         // The store has registered the photo and made its thumbnail by this point.
@@ -914,15 +998,12 @@ async function savePhoto(file, target, canvas, shot) {
         if (canvas) canvas.width = canvas.height = 0;
         render();
         if (!await write) throw new Error('Photo not saved. Check device storage and retake the photo.');
-        if (returnToReview || (task && !target.waterRoom)) stopCamera();
+        if (original || (task && !target.waterRoom)) stopCamera();
         if (task && target.waterRoom) activeFollowup = undefined;
-        if (returnToReview) {
+        if (original) {
             reviewShown = true;
-            if (session.activeSection && session.active !== session.activeSection) {
-                session.active = session.activeSection;
-                persist();
-            }
-            retakeId = undefined;
+            retake = undefined;
+            window.scrollTo(0, 0);
         }
         void checkSavedPhotos();
     } catch (error) {
@@ -1170,7 +1251,7 @@ async function checkPhoto(item, photo, context) {
             }]);
         }
         renderFieldEvidence();
-        if (reviewShown) renderReviewThumbnails(savedPhotos());
+        if (reviewShown) renderPhotoReview();
     } catch {
         if (navigator.onLine) {
             const record = store.get();
@@ -1228,6 +1309,7 @@ async function checkSavedPhotos(retry = false) {
     if (checkingPhotos) return;
     checkingPhotos = true;
     try {
+        if (reviewShown) renderPhotoReview();
         while (checkRequested && navigator.onLine && window.isAPIKeyConfigured()) {
             checkRequested = false;
             const retryFailed = retryRequested;
@@ -1251,7 +1333,6 @@ async function checkSavedPhotos(retry = false) {
                 if (currentCheck && (!currentCheck.failed || !retryFailed)) continue;
                 aiJobs.add(photo.revision);
                 try {
-                    if (reviewShown) renderExceptions(savedPhotos());
                     await checkPhoto(item, photo, context);
                 } finally {
                     aiJobs.delete(photo.revision);
@@ -1262,17 +1343,13 @@ async function checkSavedPhotos(retry = false) {
     } finally {
         checkingPhotos = false;
         renderFieldEvidence();
-        if (reviewShown) {
-            const photos = savedPhotos();
-            renderExceptions(photos);
-            renderReviewThumbnails(photos);
-        }
+        if (reviewShown) renderPhotoReview();
     }
 }
 
 function showReview() {
     stopVoice();
-    retakeId = undefined;
+    retake = undefined;
     stopCamera();
     reviewShown = true;
     void checkSavedPhotos(true);
@@ -2241,7 +2318,7 @@ window.addEventListener('storage', event => {
 });
 ui.preview.onloadeddata = ui.preview.onplaying = ui.preview.oncanplay = ui.preview.onresize = renderCamera;
 ui.shutter.onclick = () => {
-    const target = lockSection(activeItem());
+    const target = captureTarget();
     if (!cameraFrameReady() || savingSingle || pendingPhotos >= maxPendingPhotos) return;
     const canvas = document.createElement('canvas');
     try {
@@ -2254,7 +2331,7 @@ ui.shutter.onclick = () => {
         const liveShots = cameraDictation && !cameraDictation.ended ? cameraDictation.shots : undefined;
         const recordedShots = recording?.startedAt && !recording.stopped ? recording.cameraShots : undefined;
         const shots = liveShots || recordedShots;
-        const shot = shots && (!activeFollowup || target.waterRoom) && !retakeId
+        const shot = shots && (!activeFollowup || target.waterRoom) && !retake
             ? { batch: crypto.randomUUID(), at: at - (recordedShots ? recording.startedAt : 0), target }
             : undefined;
         if (shot) shots.push(shot);
@@ -2266,8 +2343,9 @@ ui.shutter.onclick = () => {
         renderCamera();
     }
 };
-ui.openCamera.onclick = () => selectShot(activeItem(), retakeId, activeFollowup);
+ui.openCamera.onclick = () => selectShot(retake ? captureTarget() : activeItem(), retake, activeFollowup);
 ui.closeCamera.onclick = () => {
+    if (retake) return showReview();
     stopCamera();
     renderFieldEvidence();
     if (locatesWaterRoom(automatic)) void checkSavedPhotos();
@@ -2275,9 +2353,13 @@ ui.closeCamera.onclick = () => {
 ui.deviceCamera.onclick = () => openPicker(ui.nativePhoto);
 ui.addPhoto.onclick = () => openPicker(ui.filePhoto);
 for (const input of [ui.nativePhoto, ui.filePhoto]) {
+    input.oncancel = () => {
+        if (retake && !stream) showReview();
+    };
     input.onchange = () => {
         const file = input.files[0];
         input.value = '';
+        if (!file) return input.oncancel();
         void savePhoto(file, fileTarget);
     };
 }
