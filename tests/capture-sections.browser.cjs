@@ -14,8 +14,8 @@ const { chromium } = require('playwright');
             window.SpeechRecognition = class {
                 start() {
                     this.onstart();
-                    window.narrate = transcript => this.onresult({
-                        results: [Object.assign([{ transcript }], { isFinal: true })]
+                    window.narrate = (transcript, isFinal = true) => this.onresult({
+                        results: [Object.assign([{ transcript }], { isFinal })]
                     });
                 }
                 stop() { setTimeout(() => this.onend(), 75); }
@@ -23,9 +23,13 @@ const { chromium } = require('playwright');
         });
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
         await page.goto(url);
-        await page.getByRole('button', { name: 'Type opening note' }).click();
-        await page.getByLabel('Opening note', { exact: true }).fill('Water loss in the hall bathroom.');
-        await page.getByRole('button', { name: 'Use this note' }).click();
+        await page.getByRole('button', { name: 'Start dictation', exact: true }).click();
+        await page.evaluate(() => window.narrate('Water loss in the hall', false));
+        const openingNote = page.getByRole('textbox', { name: 'Opening note' });
+        assert.equal(await openingNote.inputValue(), 'Water loss in the hall');
+        assert.equal(await openingNote.evaluate(node => node.readOnly), true);
+        await page.evaluate(() => window.narrate('Water loss in the hall bathroom.'));
+        await page.getByRole('button', { name: 'Stop dictation', exact: true }).click();
         const picker = page.getByLabel('Go to section', { exact: true });
         const open = page.getByRole('button', { name: 'Open camera' });
         const shutter = page.getByRole('button', { name: 'Take photo', exact: true });
@@ -38,6 +42,7 @@ const { chromium } = require('playwright');
             await page.evaluate(text => window.narrate(text), text);
         };
 
+        await open.waitFor();
         assert.equal(await picker.inputValue(), 'water-hall-bathroom');
         await open.click();
         await narrate('This is the overview.');
@@ -45,8 +50,12 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Stop voice note' }).click();
         await page.getByText('Voice note saved.', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Start voice note' }).click();
+        await page.evaluate(() => window.narrate('Here is the', false));
+        const liveNote = page.locator('#captureDock').getByRole('textbox', { name: 'Field note' });
+        assert.match(await liveNote.inputValue(), /This is the overview.*\nHere is the$/);
+        const liveBounds = await liveNote.boundingBox();
+        assert.ok(liveBounds && liveBounds.y >= 0 && liveBounds.y + liveBounds.height <= 720);
         await narrate('Here is the sink.');
-        assert.match(await page.getByLabel('Field note', { exact: true }).inputValue(), /This is the overview.*\nHere is the sink/);
         await takePhoto(2);
         await page.getByRole('button', { name: 'Close camera' }).click();
         await open.click();
@@ -67,6 +76,12 @@ const { chromium } = require('playwright');
         await takePhoto(4);
         await picker.selectOption('water-hall-bathroom');
         await page.locator('#cameraTarget').getByText('Hall bathroom', { exact: true }).waitFor();
+        const section = page.getByRole('region', { name: 'Hall bathroom notes and photo follow-ups' });
+        await section.getByText('Here is the sink.', { exact: true }).waitFor();
+        await section.getByRole('button', { name: /moisture meter/ }).waitFor();
+        assert.equal(await section.getByText('This closet is beside the bathroom.', { exact: true }).count(), 0);
+        assert.equal(await section.evaluate(node => node.previousElementSibling.id === 'photoLocations' &&
+            node.nextElementSibling.id === 'captureSections'), true);
         await open.click();
         await narrate('This is the vanity.');
         await takePhoto(5);

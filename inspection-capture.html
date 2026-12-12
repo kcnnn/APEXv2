@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
-    <link rel="stylesheet" href="inspection-capture.css?v=17">
+    <link rel="stylesheet" href="inspection-capture.css?v=18">
 </head>
 <body>
     <main>
@@ -71,30 +71,32 @@
                     <button type="submit">Save note</button>
                 </form>
             </div>
-            <div id="photoLocationPrompt" hidden>
-                <p>Where were these photos taken? Say or add the elevation, roof slope, or interior location.</p>
-                <button id="clarifyPhotoLocation" type="button">Add location to note</button>
-            </div>
-            <section id="fieldFollowups" hidden aria-labelledby="fieldFollowupsTitle">
-                <h2 id="fieldFollowupsTitle">Photos to take</h2>
-                <ul></ul>
-            </section>
-            <button id="measureDownspout" type="button" hidden>Downspout present · Take measurement photo</button>
-            <p id="measuredDownspout" hidden>Downspout measurement recorded</p>
-            <div id="photoCheckStatus" hidden>
-                <span id="photoCheckMessage" role="status"></span>
-                <a id="photoCheckSettings" href="api-setup.html?return=inspection-capture.html">Configure OpenAI for photo checks</a>
-                <button id="photoCheckRetry" type="button" hidden>Retry photo checks</button>
-            </div>
-            <details id="fieldNotes" open hidden>
-                <summary>Saved notes</summary>
-                <div id="savedFieldNotes"></div>
-            </details>
             <details id="photoLocations">
                 <summary>Photo locations</summary>
                 <button id="automaticLocation" type="button" hidden>Use location from notes</button>
                 <div id="subjects"></div>
             </details>
+            <section id="sectionDetails" aria-label="Section notes and photo follow-ups">
+                <section id="fieldNotes" hidden aria-labelledby="fieldNotesTitle">
+                    <h2 id="fieldNotesTitle">Saved notes</h2>
+                    <div id="savedFieldNotes"></div>
+                </section>
+                <div id="photoLocationPrompt" hidden>
+                    <p>Where were these photos taken? Say or add the elevation, roof slope, or interior location.</p>
+                    <button id="clarifyPhotoLocation" type="button">Add location to note</button>
+                </div>
+                <section id="fieldFollowups" hidden aria-labelledby="fieldFollowupsTitle">
+                    <h2 id="fieldFollowupsTitle">Photos to take</h2>
+                    <ul></ul>
+                </section>
+                <button id="measureDownspout" type="button" hidden>Downspout present · Take measurement photo</button>
+                <p id="measuredDownspout" hidden>Downspout measurement recorded</p>
+                <div id="photoCheckStatus" hidden>
+                    <span id="photoCheckMessage" role="status"></span>
+                    <a id="photoCheckSettings" href="api-setup.html?return=inspection-capture.html">Configure OpenAI for photo checks</a>
+                    <button id="photoCheckRetry" type="button" hidden>Retry photo checks</button>
+                </div>
+            </section>
             <nav id="captureSections" aria-label="Inspection sections">
                 <label for="sectionPicker">Go to section</label>
                 <select id="sectionPicker"></select>
@@ -166,6 +168,6 @@
     </main>
     <script src="inspection-store.js?v=13"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=37"></script>
+    <script type="module" src="inspection-capture.js?v=38"></script>
 <script type="module" src="apex-offline-register.js"></script></body>
 </html>

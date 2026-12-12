@@ -301,6 +301,8 @@ function renderFieldEvidence() {
     const lastLocated = item === automatic && (session.loss === 'water' && session.waterRoom ||
         record.observations[lastFieldNoteId]?.fieldCaptureShot);
     const evidenceItem = lastLocated ? subjectFor(lastLocated) : item;
+    ui.sectionDetails.setAttribute('aria-label', evidenceItem === automatic ? 'Section notes and photo follow-ups'
+        : evidenceItem.label + ' notes and photo follow-ups');
     const notes = Object.values(record.observations).filter(note => note.details &&
         ((!session.activeSection && note.id === lastFieldNoteId) || note.fieldCaptureShot === evidenceItem.id || (!note.fieldCaptureShot &&
             ((item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label))));
@@ -668,13 +670,7 @@ function renderReviewNotes() {
 function stopCamera() {
     if (cameraVoiceActive) stopVoice();
     waterCaptureGroup = undefined;
-    if (ui.voiceFallback.parentElement === ui.captureDock) {
-        ui.typeVoiceNote.after(ui.voiceFallback);
-        ui.voiceText.readOnly = false;
-        ui.voiceFallback.hidden = true;
-        delete ui.voiceFallback.dataset.listening;
-        ui.typeVoiceNote.setAttribute('aria-expanded', 'false');
-    }
+    if (ui.voiceFallback.parentElement === ui.captureDock) restoreFieldEditor(true);
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
     activeFollowup = undefined;
@@ -1138,6 +1134,10 @@ function renderVoiceSetup() {
     ui.voiceSetup.textContent = 'Set up OpenAI to transcribe';
 }
 
+function setQueuedVoiceStatus(message) {
+    if (!cameraVoiceActive && !recording && !recognition) ui.voiceStatus.textContent = message;
+}
+
 async function transcribeSavedNotes() {
     if (!navigator.onLine || !window.isAPIKeyConfigured()) return;
     transcriptionRequested = true;
@@ -1166,10 +1166,10 @@ async function transcribeSavedNotes() {
                         headers: { Authorization: 'Bearer ' + window.getAPIKey() }
                     });
                     if (!response.ok) {
-                        ui.voiceStatus.textContent = response.status === 401
+                        setQueuedVoiceStatus(response.status === 401
                             ? 'Recording saved. OpenAI rejected the transcription key.'
                             : response.status === 429 ? 'Recording saved. OpenAI is limiting transcription requests.'
-                                : 'Recording saved. Transcription could not finish. Check OpenAI settings.';
+                                : 'Recording saved. Transcription could not finish. Check OpenAI settings.');
                         continue;
                     }
                     const { text, segments } = await response.json();
@@ -1187,12 +1187,12 @@ async function transcribeSavedNotes() {
                         } else {
                             saveVoiceNote(text.trim(), subjectFor(note.fieldCaptureShot), true, note);
                         }
-                        ui.voiceStatus.textContent = 'Voice note transcribed and saved.';
+                        setQueuedVoiceStatus('Voice note transcribed and saved.');
                     } else if (typeof text !== 'string' || !text.trim()) {
-                        ui.voiceStatus.textContent = 'Audio saved, but transcription returned no words. Play it in Review.';
+                        setQueuedVoiceStatus('Audio saved, but transcription returned no words. Play it in Review.');
                     }
                 } catch {
-                    ui.voiceStatus.textContent = 'Recording saved. Transcription will retry when you reconnect or open Review.';
+                    setQueuedVoiceStatus('Recording saved. Transcription will retry when you reconnect or open Review.');
                 }
             }
         }
@@ -1213,11 +1213,9 @@ async function saveQueuedVoice(target, batch, cameraShots, audio) {
         }))
     }, audio);
     finishPhotoBatch(batch);
-    if (!cameraVoiceActive && !recording && !recognition) {
-        ui.voiceStatus.textContent = navigator.onLine && !window.isAPIKeyConfigured()
-            ? 'Voice recording saved. Set up OpenAI to transcribe it.'
-            : 'Voice recording saved on this device.';
-    }
+    setQueuedVoiceStatus(navigator.onLine && !window.isAPIKeyConfigured()
+        ? 'Voice recording saved. Set up OpenAI to transcribe it.'
+        : 'Voice recording saved on this device.');
     renderVoiceSetup();
     if (reviewShown) renderReviewNotes();
     void transcribeSavedNotes();
@@ -1290,6 +1288,7 @@ async function recordOfflineVoice(target, batch, camera = false) {
             microphone.getTracks().forEach(track => track.stop());
             recording = undefined;
             cameraVoiceActive = false;
+            if (camera && ui.voiceFallback.parentElement === ui.captureDock) restoreFieldEditor(true);
             setVoiceState(ui.voice, 'idle');
             if (job.failed) return;
             if (!chunks.length) {
@@ -1310,6 +1309,10 @@ async function recordOfflineVoice(target, batch, camera = false) {
         recorder.start();
         job.startedAt = performance.now();
         if (!camera) job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
+        if (camera) {
+            showLiveField();
+            ui.voiceText.placeholder = 'Audio is being recorded. Text appears in Saved notes after transcription.';
+        }
         ui.voiceStatus.textContent = 'Recording on this device…';
     } catch (error) {
         job.microphone?.getTracks().forEach(track => track.stop());
@@ -1573,29 +1576,27 @@ function startVoice(button, status, save, onUnavailable, camera) {
     speech.continuous = true;
     speech.interimResults = true;
     const fieldDictation = button === ui.voice;
+    const openingDraft = !fieldDictation ? session.openingDraft : '';
     const startingText = camera?.transcript || (fieldDictation && !camera ? ui.voiceText.value.trim() : '');
     const wordTimes = [];
     if (fieldDictation) {
-        if (camera) ui.captureDock.append(ui.voiceFallback);
-        showVoiceFallback();
-        ui.voiceText.readOnly = true;
-        ui.voiceFallback.dataset.listening = '';
+        showLiveField();
+    } else {
+        showOpeningFallback();
+        ui.openingText.readOnly = true;
+        ui.openingFallback.dataset.listening = '';
     }
     const withStartingText = text => [camera?.continued, [startingText, text].filter(Boolean).join(' ')]
         .filter(Boolean).join('\n');
+    const withOpeningDraft = text => [openingDraft, text].filter(Boolean).join('\n');
     const releaseEditor = () => {
-        if (fieldDictation) {
-            ui.voiceText.readOnly = false;
-            delete ui.voiceFallback.dataset.listening;
-            if (camera && (camera.target.lockedSection || session.loss === 'water') && stream && !reviewShown) {
-                ui.voiceText.readOnly = true;
-                ui.voiceFallback.dataset.listening = '';
-            } else if (camera) {
-                ui.typeVoiceNote.after(ui.voiceFallback);
-                ui.voiceFallback.hidden = true;
-                ui.typeVoiceNote.setAttribute('aria-expanded', 'false');
-            }
+        if (!fieldDictation) {
+            ui.openingText.readOnly = false;
+            delete ui.openingFallback.dataset.listening;
+            return;
         }
+        const keepInCamera = camera && (camera.target.lockedSection || session.loss === 'water') && stream && !reviewShown;
+        if (!keepInCamera) restoreFieldEditor(!!camera);
     };
     let transcript = '';
     let draft = '';
@@ -1629,7 +1630,10 @@ function startVoice(button, status, save, onUnavailable, camera) {
         const partialText = results.map(result => result[0].transcript).join(' ').trim();
         if (finalText) transcript = finalText;
         if (partialText) draft = partialText;
-        if (fieldDictation && partialText) ui.voiceText.value = withStartingText(partialText);
+        if (partialText) {
+            if (fieldDictation) setDictationText(ui.voiceText, withStartingText(partialText));
+            else setDictationText(ui.openingText, withOpeningDraft(partialText));
+        }
     };
     speech.onerror = event => {
         if (event.error === 'aborted' && stopRequested) return;
@@ -1667,6 +1671,8 @@ function startVoice(button, status, save, onUnavailable, camera) {
             releaseEditor();
             if (cameraOpen && !permissionBlocked && !camera.transcript && camera.backup) {
                 camera.audioOnly = true;
+                showLiveField();
+                ui.voiceText.placeholder = 'Audio is being recorded. Text appears in Saved notes after transcription.';
                 status.textContent = 'Recording audio. Transcription will run when the recording is saved.';
                 void camera.backup.audio.then(audio => {
                     if (audio || cameraDictation !== camera || camera.ended) return;
@@ -1700,7 +1706,8 @@ function startVoice(button, status, save, onUnavailable, camera) {
         if (transcript) {
             setVoiceState(button, 'idle');
             try {
-                if (fieldDictation) ui.voiceText.value = withStartingText(transcript);
+                if (fieldDictation) setDictationText(ui.voiceText, withStartingText(transcript));
+                else setDictationText(ui.openingText, withOpeningDraft(transcript));
                 save(withStartingText(transcript));
             } catch (error) { status.textContent = error.message; }
             return;
@@ -1710,7 +1717,7 @@ function startVoice(button, status, save, onUnavailable, camera) {
         if (draft) {
             onUnavailable?.();
             const editor = button === ui.openingVoice ? ui.openingText : ui.voiceText;
-            editor.value = fieldDictation ? withStartingText(draft) : [editor.value.trim(), draft].filter(Boolean).join(' ');
+            setDictationText(editor, fieldDictation ? withStartingText(draft) : withOpeningDraft(draft));
             status.textContent = 'Review and save the draft transcript below.';
         } else {
             const localFallback = button === ui.voice && preferLocalRecording && !permissionBlocked;
@@ -1748,6 +1755,7 @@ function startVoice(button, status, save, onUnavailable, camera) {
 
 function stopVoice() {
     if (cameraDictation?.audioOnly && !cameraDictation.ended) {
+        restoreFieldEditor(true);
         cameraVoiceActive = false;
         cameraDictation.ended = true;
         stopCameraAudioBackup(cameraDictation);
@@ -1832,6 +1840,27 @@ function showOpeningFallback() {
     ui.typeOpeningNote.setAttribute('aria-expanded', 'true');
     if (!ui.openingText.value) ui.openingText.value = session.openingDraft || '';
 }
+function setDictationText(editor, text) {
+    editor.value = text;
+    editor.scrollTop = editor.scrollHeight;
+}
+
+function showLiveField() {
+    ui.voiceStatus.before(ui.voiceFallback);
+    showVoiceFallback();
+    ui.voiceText.readOnly = true;
+    ui.voiceFallback.dataset.listening = '';
+}
+
+function restoreFieldEditor(hide) {
+    ui.typeVoiceNote.after(ui.voiceFallback);
+    ui.voiceText.readOnly = false;
+    ui.voiceText.placeholder = '';
+    ui.voiceFallback.hidden = hide;
+    delete ui.voiceFallback.dataset.listening;
+    ui.typeVoiceNote.setAttribute('aria-expanded', String(!hide));
+}
+
 function showVoiceFallback() {
     ui.voiceFallback.hidden = false;
     ui.typeVoiceNote.setAttribute('aria-expanded', 'true');
@@ -1843,11 +1872,9 @@ ui.typeOpeningNote.onclick = () => {
 ui.typeVoiceNote.onclick = () => {
     if (ui.voiceFallback.parentElement === ui.captureDock) {
         if (recognition || recording) return;
-        ui.typeVoiceNote.after(ui.voiceFallback);
-        ui.voiceText.readOnly = false;
+        if (cameraVoiceActive) return;
+        restoreFieldEditor(true);
         ui.voiceText.value = '';
-        ui.voiceFallback.hidden = true;
-        delete ui.voiceFallback.dataset.listening;
     }
     const wasHidden = ui.voiceFallback.hidden;
     ui.voiceFallback.hidden = !wasHidden;

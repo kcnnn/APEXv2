@@ -133,9 +133,8 @@ p:empty { display: none; }
     border-radius: .65rem;
     background: #fff;
 }
-#fieldNotes summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; font-weight: 650; }
+#fieldNotes h2, #fieldFollowups h2 { margin: 0 0 .35rem; font-size: 1rem; }
 #savedFieldNotes p { margin: .35rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-#fieldFollowups h2 { margin: 0 0 .35rem; font-size: 1rem; }
 #fieldFollowups ul { margin: 0; }
 #fieldFollowups button, #reviewFollowups button { color: #8f1622; font-weight: 650; }
 #photoCheckStatus span:not(:empty) { display: block; font-size: .9rem; margin-bottom: .25rem; }
@@ -152,7 +151,14 @@ p:empty { display: none; }
 #photoLocationPrompt p { margin: 0 0 .35rem; }
 #voiceFallback[data-listening] { gap: .2rem; margin-top: .3rem; }
 #voiceFallback[data-listening] textarea { height: 3.25rem; min-height: 0; resize: none; }
-#voiceFallback[data-listening] button, #voiceFallback[data-listening] small { display: none; }
+#voiceFallback[data-listening] button, #voiceFallback[data-listening] small,
+#openingFallback[data-listening] button,
+#setup:has(#openingFallback:not([hidden])) #openingTranscript { display: none; }
+#voiceFallback[data-listening] textarea, #openingFallback[data-listening] textarea {
+    overflow-y: auto;
+    background: #fff;
+    color: inherit;
+}
 
 .review-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .55rem; }
 .review-thumbnail {
