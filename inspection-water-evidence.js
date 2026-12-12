@@ -19,7 +19,7 @@ const tasks = [
     ['hinge', 'Cabinet hinge', 'Take a close-up of the cabinet hinge and how it mounts.'],
     ['drawer', 'Drawer construction', 'Take a close-up of the drawer box and slide.'],
     ['baseboard', 'Baseboard measurement', 'Photograph the baseboard profile with a readable tape measure.'],
-    ['casing', 'Door casing measurement', 'Photograph the door casing profile with a readable tape measure.'],
+    ['casing', 'Door casing measurement', 'If present, photograph the door casing profile with a readable tape measure.'],
     ['texture', 'Wall texture', 'Take a close-up showing the wall texture or smooth finish.']
 ].map(([key, label, text]) => ({ key, label, text }));
 
@@ -72,6 +72,8 @@ export function waterFollowups(room, photos, checks, context, reportedCause, awa
     });
     const reported = pattern => context.split(/[.!?;\n]/).some(clause =>
         pattern.test(clause) && !/\b(?:no|without)\b.*$/i.test(clause.slice(0, clause.search(pattern))));
+    const baseboardPresent = verified.has('baseboard-present') || verified.has('baseboard') || reported(/\bbaseboards?\b/i);
+    const casingAbsent = /\b(?:no|without)\s+(?:any\s+)?(?:door casing|door trim|casing around the door)\b/i.test(context);
     const conditions = {
         overview: !savedOverview,
         'supply-line': sourceMentioned.test(reportedCause) || reported(sourceMentioned),
@@ -79,8 +81,9 @@ export function waterFollowups(room, photos, checks, context, reportedCause, awa
         hinge: verified.has('cabinet-present') || verified.has('drawer') || reported(/\b(?:vanity|cabinet(?:s|ry)?)\b/i),
         drawer: !/\b(?:no drawers?|without drawers?|doors only)\b/i.test(context) &&
             (verified.has('cabinet-present') || verified.has('hinge') || reported(/\b(?:vanity|cabinet(?:s|ry)?)\b/i)),
-        baseboard: verified.has('baseboard-present') || reported(/\bbaseboards?\b/i),
-        casing: verified.has('casing-present') || reported(/\b(?:door casing|door trim)\b/i),
+        baseboard: baseboardPresent,
+        casing: verified.has('casing-present') ||
+            (!casingAbsent && (baseboardPresent || reported(/\b(?:door casing|door trim)\b/i))),
         texture: verified.has('wall-present') || reported(/\b(?:wall|drywall|sheetrock)\b/i)
     };
     return tasks.filter(task => conditions[task.key] && !verified.has(task.key) &&

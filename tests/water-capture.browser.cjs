@@ -32,7 +32,9 @@ const { chromium } = require('playwright');
             assert.match(request.instructions, /moisture meter display with a legible reading/i);
             assert.ok(request.text.format.schema.properties.waterEvidence.items.enum.includes('texture'));
             const tags = evidence.capturePurpose === 'water-moisture' ? (readable ? ['moisture'] : [])
-                : ['cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
+                : ['water-baseboard', 'water-casing'].includes(evidence.capturePurpose)
+                    ? [evidence.capturePurpose.slice('water-'.length)]
+                    : ['cabinet-present', 'baseboard-present', 'wall-present'];
             return route.fulfill({ json: { output_text: JSON.stringify({
                 issue: '', view: '', subject: '',
                 waterEvidence: tags, downspoutVisible: false, downspoutSizeInches: null, documentedDamage: []
@@ -69,7 +71,18 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Take photo', exact: true }).click();
         await page.waitForFunction(() => Object.values(InspectionStore.get().notes).some(check =>
             check?.waterEvidence?.includes('moisture')));
+        await followups.getByRole('button', { name: /baseboard profile/ }).click();
+        await page.getByRole('button', { name: 'Take photo', exact: true }).click();
+        await page.waitForFunction(() => Object.values(InspectionStore.get().notes).some(check =>
+            check?.waterEvidence?.includes('baseboard')));
         await page.getByRole('button', { name: 'Review', exact: true }).click();
+        const review = page.locator('#reviewFollowups');
+        await review.getByRole('button', { name: /Hall bathroom · .*door casing profile/ }).click();
+        await page.getByRole('button', { name: 'Take photo', exact: true }).click();
+        await page.waitForFunction(() => Object.values(InspectionStore.get().notes).some(check =>
+            check?.waterEvidence?.includes('casing')));
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        assert.equal(await review.getByRole('button', { name: /baseboard profile|door casing profile/ }).count(), 0);
         await page.locator('#reviewThumbnails').getByRole('button', { name: 'Hall bathroom · Overview' }).waitFor();
         await page.locator('#reviewFollowups').getByRole('button', { name: /Hall bathroom · .*wall texture/ }).waitFor();
         assert.equal(await page.locator('#reviewFollowups').getByRole('button', { name: /moisture meter/ }).count(), 0);
