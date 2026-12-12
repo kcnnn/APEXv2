@@ -1,4 +1,4 @@
-import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=3';
+import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=4';
 import { enableSwipeDelete } from './inspection-review-swipe.js';
 import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=13';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
@@ -655,12 +655,12 @@ function renderFieldEvidence() {
     const evidenceItem = lastLocated ? subjectFor(lastLocated) : item;
     ui.sectionDetails.setAttribute('aria-label', evidenceItem === automatic ? 'Section notes and photo follow-ups'
         : evidenceItem.label + ' notes and photo follow-ups');
-    const notes = Object.values(record.observations).filter(note => note.details &&
+    const notes = Object.values(record.observations).filter(note => (note.details || note.audioPreview) &&
         ((!session.activeSection && note.id === lastFieldNoteId) || note.fieldCaptureShot === evidenceItem.id || (!note.fieldCaptureShot &&
             ((item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label))));
     ui.savedFieldNotes.replaceChildren(...notes.map(note => {
         const paragraph = document.createElement('p');
-        paragraph.textContent = note.details;
+        paragraph.textContent = note.details || 'Draft · ' + note.audioPreview;
         return paragraph;
     }));
     ui.fieldNotes.hidden = !notes.length;
@@ -1192,7 +1192,8 @@ function renderReviewNotes() {
             row.append(heading);
         }
         const text = document.createElement('p');
-        text.textContent = note.audioNeedsReview ? 'Couldn’t confirm speech in this recording.'
+        text.textContent = note.audioPreview ? 'Draft · ' + note.audioPreview
+            : note.audioNeedsReview ? 'Couldn’t confirm speech in this recording.'
             : isGrouped(place) && !note.audioPending ? sectionTranscript(place, record)
             : note.details?.trim() || 'Voice recording saved on this device.';
         row.append(text);
@@ -1215,6 +1216,28 @@ function renderReviewNotes() {
                 }
             };
             row.append(button);
+            if (note.audioPreview) {
+                const keep = document.createElement('button');
+                keep.type = 'button';
+                keep.textContent = 'Save draft as note';
+                keep.onclick = () => {
+                    const current = store.get();
+                    const saved = current.observations[note.id];
+                    if (current.id !== recordId || !saved?.audioPreview || saved.details) return;
+                    try {
+                        // A live draft has no word timestamps. Never distribute
+                        // its text among several photos as if it were timed.
+                        const one = saved.cameraShots?.length === 1 && saved.cameraShots[0];
+                        saveVoiceNote(saved.audioPreview, subjectFor(saved.fieldCaptureShot), true,
+                            saved, one ? one.batch : saved.fieldCaptureBatch, !!one);
+                        releaseVoicePreview(saved.id);
+                        render();
+                    } catch (error) {
+                        text.textContent = error.message;
+                    }
+                };
+                row.append(keep);
+            }
         }
         return row;
     }));
@@ -1802,7 +1825,9 @@ let transcribing = false;
 let transcriptionRequested = false;
 let voiceFieldSection;
 let voiceFieldHistory = '';
-const queuedVoicePreviews = new Set();
+const queuedVoicePreviews = new Set(Object.values(initial.observations)
+    .filter(note => note.audioPending && note.audioPreview)
+    .map(note => ({ section: note.fieldCaptureShot, text: note.audioPreview, noteId: note.id })));
 function renderVoiceSetup() {
     const pending = Object.values(store.get().observations).some(note => note.audioPending);
     ui.voiceSetup.hidden = !pending || window.isAPIKeyConfigured();
@@ -1844,6 +1869,12 @@ function holdVoicePreview(target, text) {
     const preview = { section: target.id, text };
     queuedVoicePreviews.add(preview);
     return preview;
+}
+
+function releaseVoicePreview(noteId) {
+    const preview = [...queuedVoicePreviews].find(preview => preview.noteId === noteId);
+    queuedVoicePreviews.delete(preview);
+    refreshVoiceField(true);
 }
 
 function restoreAfterRecording(camera) {
@@ -1942,9 +1973,7 @@ async function transcribeSavedNotes() {
                         store.saveObservation({ ...pending, audioPending: false, audioNeedsReview: true }, { clearDraft: false });
                         setQueuedVoiceStatus('Couldn’t confirm speech. Play the recording in Review.');
                     }
-                    const preview = [...queuedVoicePreviews].find(preview => preview.noteId === note.id);
-                    queuedVoicePreviews.delete(preview);
-                    refreshVoiceField(true);
+                    releaseVoicePreview(note.id);
                 } catch {
                     setQueuedVoiceStatus('Recording saved. Transcription will retry when you reconnect or open Review.');
                 }
@@ -1962,6 +1991,7 @@ async function saveQueuedVoice(target, batch, cameraShots, audio, preview) {
         const noteId = await store.saveFieldRecording(recordId, () => ({
             section: target.section, location: target.label, elevationKey: target.elevationKey,
             fieldCaptureShot: target.id, fieldCaptureBatch: batch, details: '', dictated: true,
+            ...(preview?.text ? { audioPreview: preview.text } : {}),
             ...(target.lockedSection ? { lockedCaptureSection: true } : {}),
             cameraShots: cameraShots?.map(({ at, batch, target }) => ({
                 at, batch, target: target.id, lockedSection: target.lockedSection
@@ -1978,7 +2008,8 @@ async function saveQueuedVoice(target, batch, cameraShots, audio, preview) {
         ? 'Voice recording saved. Set up OpenAI to transcribe it.'
         : 'Voice recording saved on this device.');
     renderVoiceSetup();
-    if (reviewShown) renderReviewNotes();
+    if (preview) renderFieldEvidence();
+    else if (reviewShown) renderReviewNotes();
     void transcribeSavedNotes();
 }
 
@@ -2011,6 +2042,11 @@ function startRecorder(job, microphone, onFinished) {
     // Collect audio during the take in case the browser omits its final event.
     recorder.start(1000);
     job.startedAt = performance.now();
+    microphone.getAudioTracks()[0]?.addEventListener?.('ended', () => {
+        if (job.finished || job.stopped) return;
+        job.failed = true;
+        stopRecorder(job);
+    }, { once: true });
     void job.preview?.attach(microphone);
 }
 
@@ -2071,6 +2107,13 @@ async function recordOfflineVoice(target, batch, camera = false, microphoneReque
         if (recording !== job || job.stopped) return;
         job.previewText = text;
         refreshVoiceField();
+    }, (message, hint) => {
+        if (recording !== job || job.stopped) return;
+        if (ui.voiceStatus.textContent !== message) ui.voiceStatus.textContent = message;
+        ui.voiceText.placeholder = hint;
+    }, level => {
+        if (recording !== job || job.stopped) return;
+        ui.voiceStatus.style.setProperty('--mic-level', Math.min(5, Math.round(level * 180)) + 'px');
     });
     recording = job;
     setVoiceState(ui.voice, 'active');
@@ -2104,10 +2147,13 @@ async function recordOfflineVoice(target, batch, camera = false, microphoneReque
         if (camera || job.preview) {
             showLiveField();
             refreshVoiceField();
-            ui.voiceText.placeholder = job.preview ? 'Words appear here as they are transcribed.'
-                : 'Audio is saved for transcription after you stop.';
+            ui.voiceText.placeholder = job.preview ? 'Listening for speech…'
+                : !navigator.onLine ? 'Offline. Audio will be saved on this device.'
+                    : !window.isAPIKeyConfigured() ? 'Set up OpenAI to transcribe recordings.'
+                        : 'Audio will be transcribed after you stop.';
         }
-        ui.voiceStatus.textContent = 'Recording on this device…';
+        ui.voiceStatus.textContent = !job.preview && navigator.onLine && window.isAPIKeyConfigured()
+            ? 'Recording · Live text unavailable' : 'Recording on this device…';
     } catch (error) {
         job.preview?.stop();
         job.microphone?.getTracks().forEach(track => track.stop());
@@ -2167,7 +2213,7 @@ function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch 
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
     const hitsPerSquare = hitCount ? (/^\d+$/.test(hitCount) ? Number(hitCount) : words.indexOf(hitCount.toLowerCase())) : undefined;
     lastFieldNoteId = store.saveObservation({
-        ...(recordedNote ? { ...recordedNote, audioPending: false } : {}),
+        ...(recordedNote ? { ...recordedNote, audioPending: false, audioNeedsReview: false, audioPreview: undefined } : {}),
         section: item?.section || 'Miscellaneous',
         location: item === automatic ? '' : item.label,
         details: transcript,
@@ -2420,6 +2466,7 @@ function setVoiceState(button, state) {
     button.toggleAttribute('data-finishing', state === 'finishing');
     button.disabled = state === 'finishing';
     if (button !== ui.voice) return;
+    if (state !== 'active') ui.voiceStatus.style.removeProperty('--mic-level');
     renderCamera();
     updateSectionQuestion();
     if (state === 'idle' && queuedCameraStart) {

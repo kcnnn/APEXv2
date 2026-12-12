@@ -374,6 +374,8 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
 #capture:has([data-live]) #fieldFollowups { scroll-margin-top: calc(var(--controls) + var(--safe-bottom) + .5rem); }
 [data-live]:has(#voice[data-recording]) #voiceStatus:not(:empty)::before {
     content: ""; display: inline-block; width: 7px; height: 7px; margin-right: .42rem; border-radius: 50%; background: #ff6069;
+    box-shadow: 0 0 0 var(--mic-level, 0px) rgb(255 96 105 / 35%);
+    transition: box-shadow .1s linear;
 }
 .note-entry { margin: .25rem 0; }
 #typeVoiceNote { padding-inline: .35rem; font-size: .94rem; }

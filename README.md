@@ -7,7 +7,7 @@ Apex helps an adjuster photograph a loss, dictate observations and leave with a 
 ## Field workflow
 
 1. Describe the reported loss and where you are inspecting. For example, “I’m here for a supply line leak under the sink in the hall bathroom.”
-2. Open the camera. Allow camera and microphone access. Describe the room and each subject as you take photos. Pause and resume dictation as needed. The section stays active across recordings.
+2. Open the camera. Allow camera and microphone access. Describe the room and each subject as you take photos. Words appear in the note field as phrases are transcribed. Tap the microphone to pause or resume the same section. The shutter stays available.
 3. Tap **New section** when entering a room, elevation, roof slope or roof area. The camera and mic open together. Say “I’m at the front elevation” and describe each subject as you photograph it. If the section is still unnamed after 10 seconds, Apex asks for its name while you keep shooting. Photo checks can suggest a room sooner. Say the name, confirm the suggestion or choose a name. The name applies to earlier shots and notes in this section. If you try to switch sections first, Apex waits for a name and then continues. Tap **Stay here** to cancel the switch. Use **Go to section** to resume an existing room.
 4. Open **Review** to see follow-ups, labeled thumbnails and saved notes. Tap a photo warning to inspect the image, then tap **Retake** to photograph the same subject. Apex keeps the original and links the new shot to it. Tap a missing-evidence prompt to open the camera, or a thumbnail to edit the label or confirm readable evidence.
 5. Open the inspection record to review the summary, unpriced Xactimate scope and supporting photos. Check quantities and codes before relying on the scope. Download the report and labeled ZIP. Keep a separate private backup before replacing the inspection.
@@ -33,7 +33,7 @@ The HTML report groups field photos and notes by area. Linked observations and s
 ## Offline use and privacy
 
 - Load the app online over HTTPS and wait for the offline readiness message before going into an area without service. Capture, organize and review saved records on the same device and browser profile. Reopen Field capture or Review when connected to finish queued work.
-- Live speech recognition depends on the browser, device, permissions and network. Browser speech services may transmit audio to their provider. If live speech is unavailable, use local recording where supported or type the observation.
+- Live speech recognition depends on the browser, device, permissions and network. Browser speech services may transmit audio to their provider. With OpenAI configured on iPhone, the red dot responds to the microphone and the camera shows transcription status. If live text stalls, stop the mic to save the recording. In **Review**, you can play pending audio and verify any draft before tapping **Save draft as note**. Unconfirmed drafts stay out of reports.
 - Automatic AI photo checks and queued transcription use a separately configured OpenAI API key. A ChatGPT sign-in does not configure API access. AI features can transmit claim photos, note text and recordings to OpenAI and incur API charges.
 - This static app stores the key in browser local storage. Use a trusted device and follow applicable privacy requirements. For a shared deployment, move API credentials to an authenticated server and enforce access and retention rules there.
 - Inspection metadata and thumbnails are stored in local storage. Original images and saved audio use IndexedDB. Browser storage can fill up or be cleared. Verify a backup before clearing site data or starting a new inspection.
@@ -49,7 +49,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 With Node.js, Playwright and Chrome installed, run the field regression checks in another shell. Set `APEX_CHROMIUM` to an alternate Chromium executable or `APEX_TEST_URL` to a different local server if needed.
 
 ```sh
-node --test --test-concurrency=3 tests/*.test.* tests/{home-workspace-choice,camera-save,capture-sections,section-locations,spoken-sections,section-recordings,section-suggestions,room-walkthrough,live-section-check,dictation-fallback,automatic-capture,offline-capture,water-capture,field-capture,field-evidence,estimate-report,risk-photo,mobile-capture-layout,guided-inspection,review-delete,review-retake,claim-notes,backup-unified}.browser.cjs
+node --test --test-concurrency=3 tests/*.test.* tests/{home-workspace-choice,camera-save,capture-sections,section-locations,spoken-sections,section-recordings,section-suggestions,room-walkthrough,live-section-check,dictation-apple,dictation-recovery,dictation-fallback,dictation-integrity,dictation-live,automatic-capture,offline-capture,water-capture,field-capture,field-evidence,estimate-report,risk-photo,mobile-capture-layout,guided-inspection,review-delete,review-retake,review-swipe,claim-notes,backup-unified}.browser.cjs
 ```
 
 These tests check application behavior with simulated inputs. Accuracy on actual inspections requires a separate review of private reference photos and an on-device test. Keep photos, recordings, backups, credentials and model responses outside Git.

@@ -261,6 +261,7 @@ window.InspectionStore = {
         for (const [id, note] of Object.entries(record.observations)) {
             if (!note.details && (note.audioNeedsReview || note.originalDictation)) delete record.observations[id];
             delete note.originalDictation;
+            delete note.audioPreview;
         }
         return record;
     },

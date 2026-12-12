@@ -36,107 +36,234 @@ export function transcriptionForm(file, filename, timed = false) {
     return form;
 }
 
-export function startVoicePreview(onText) {
-    if (!navigator.onLine || !window.isAPIKeyConfigured() || !window.AudioContext || !window.AudioWorkletNode) return;
+// Keep a single microphone owner. The recorder saves the original while the
+// preview reads short, silent-output buffers from the very same audio track.
+export function startVoicePreview(onText, onStatus = () => {}, onLevel = () => {}) {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!navigator.onLine || !window.isAPIKeyConfigured() || !Context) return;
     let audio;
-    try {
-        audio = new AudioContext();
-    } catch {
-        return;
-    }
-    const abort = new AbortController();
+    try { audio = new Context(); }
+    catch { return; }
+
     const queued = [];
     const passages = [];
-    let transcribing = false;
-    let processor, flushed;
-    // Retain the preview samples only until MediaRecorder delivers its first
-    // bytes. Bound memory even if a broken recorder never produces a chunk.
+    let source, processor, track, watchdog, startup, request, flushed;
+    let stopped = false;
+    let usingFallback = false;
+    let blocked = false;
+    let lastInput, lastSpeech;
     let backup = [];
+    let backupLength = 0;
     let audibleInput = false;
+    let parts = [];
+    let length = 0;
+    let voiced = 0;
+    let quiet = 0;
+    const rate = audio.sampleRate;
     const discardBackup = () => { backup = undefined; };
-    const stop = () => {
-        if (abort.signal.aborted) return;
-        abort.abort();
+    function resume() {
+        if (!stopped && audio.state !== 'running') void audio.resume().catch(() => {});
+    }
+    // Unlock during the user gesture, then retry when WebKit hands over the
+    // camera and microphone or returns from an audio interruption.
+    resume();
+    // Begin loading while the camera is opening, before the first spoken word.
+    async function prepareWorklet() {
+        if (!audio.audioWorklet || !window.AudioWorkletNode) return false;
+        try {
+            await audio.audioWorklet.addModule(new URL('./inspection-voice-processor.js?v=3', import.meta.url));
+            return true;
+        } catch { return false; }
+    }
+    const ready = prepareWorklet();
+    function disconnect() {
+        if (!processor) return;
+        if (processor.port) processor.port.onmessage = null;
+        else processor.onaudioprocess = null;
+        source?.disconnect();
+        processor.disconnect();
+        processor = undefined;
+    }
+    function stop() {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(startup);
+        clearInterval(watchdog);
+        document.removeEventListener('click', resume);
+        track?.removeEventListener('unmute', resume);
+        request?.abort();
         queued.length = 0;
         discardBackup();
+        disconnect();
         void audio.close().catch(() => {});
+    }
+    const join = buffers => {
+        const result = new Float32Array(buffers.reduce((size, part) => size + part.length, 0));
+        let offset = 0;
+        for (const part of buffers) {
+            result.set(part, offset);
+            offset += part.length;
+        }
+        return result;
     };
-    void audio.resume().catch(stop);
+
     async function transcribe() {
-        if (transcribing) return;
-        transcribing = true;
-        try {
-            while (queued.length && !abort.signal.aborted) {
-                if (!navigator.onLine || !window.isAPIKeyConfigured()) break;
-                const form = transcriptionForm(waveFile(queued.shift(), audio.sampleRate), 'live-voice.wav');
+        if (request || stopped || blocked) return;
+        while (queued.length && !stopped && !blocked) {
+            if (!navigator.onLine || !window.isAPIKeyConfigured()) {
+                onStatus('Recording · Live text unavailable', 'Audio will be saved on this device.');
+                return;
+            }
+            // Safari versions without AbortSignal.any still need a cancellable
+            // request. A timeout must release the queue for the next phrase.
+            const controller = new AbortController();
+            request = controller;
+            const timer = setTimeout(() => controller.abort(), 10000);
+            try {
+                if (!passages.length) onStatus('Transcribing…', 'Listening for words…');
+                const form = transcriptionForm(waveFile(queued.shift(), rate), 'live-voice.wav');
                 const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
                     method: 'POST', body: form,
                     headers: { Authorization: 'Bearer ' + window.getAPIKey() },
-                    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(8000)])
+                    signal: controller.signal
                 });
+                if (stopped) return;
                 if (!response.ok) {
-                    if ([401, 403, 429].includes(response.status)) stop();
-                    continue;
+                    blocked = [401, 403, 429].includes(response.status);
+                    if (!blocked) throw new Error('Live transcription failed');
+                    onStatus(response.status === 429 ? 'Recording · Transcription rate limit reached'
+                        : 'Recording · Check your OpenAI key', 'Audio will be saved on this device.');
+                    return;
                 }
                 const text = window.InspectionStore.cleanFieldTranscript((await response.json()).text);
-                if (!abort.signal.aborted && text) {
+                if (stopped) return;
+                if (text) {
                     passages.push(text);
                     onText(passages.join(' '));
                 }
+                onStatus(passages.length ? 'Live dictation' : 'Recording · No words recognized yet', 'Listening for speech…');
+            } catch {
+                if (!stopped) onStatus('Recording · Live text delayed', 'The full recording will be checked after you stop.');
+            } finally {
+                clearTimeout(timer);
+                request = undefined;
             }
+        }
+    }
+
+    function receive(samples) {
+        if (stopped || !samples.length) return;
+        lastInput = performance.now();
+        // Preserve silence for timestamp alignment if the recorder returns
+        // zero bytes. Bound this copy even when the recorder never responds.
+        if (backup) {
+            backupLength += samples.length;
+            if (backupLength > rate * 60) discardBackup();
+            else backup.push(samples);
+        }
+        let energy = 0;
+        for (const sample of samples) energy += sample * sample;
+        const level = Math.sqrt(energy / samples.length);
+        onLevel(level);
+        // Measure short frames so a quiet room name isn't averaged away by
+        // the silence before and after it. Ignore isolated clicks.
+        if (level >= 0.002) {
+            voiced += samples.length;
+            quiet = 0;
+            lastSpeech = lastInput;
+            if (voiced >= rate * 0.12) audibleInput = true;
+        } else quiet += samples.length;
+        if (blocked || flushed) return;
+        parts.push(samples);
+        length += samples.length;
+        // Keep a little leading silence. An isolated word after a long
+        // pause should start a fresh phrase rather than straddle two clips.
+        if (!voiced && length > rate * 0.3) length -= parts.shift().length;
+        const phraseEnd = voiced >= rate * 0.12 && quiet >= rate * 0.3;
+        if (length < rate * (passages.length ? 2.5 : 1.6) && !(phraseEnd && length >= rate)) return;
+        if (voiced >= rate * 0.12) {
+            if (queued.length === 2) queued.shift();
+            queued.push(join(parts));
+            void transcribe();
+        }
+        parts = [];
+        length = voiced = quiet = 0;
+    }
+
+    function useFallback() {
+        if (stopped || usingFallback || flushed) return;
+        usingFallback = true;
+        clearTimeout(startup);
+        disconnect();
+        try {
+            // WebKit can expose AudioWorklet yet reject its module or never
+            // deliver the first frame. This path never acquires another mic.
+            processor = audio.createScriptProcessor(4096, 1, 1);
+            processor.onaudioprocess = event => {
+                event.outputBuffer.getChannelData(0).fill(0);
+                receive(event.inputBuffer.getChannelData(0).slice());
+            };
+            source.connect(processor);
+            processor.connect(audio.destination);
         } catch {
-            // The full recording still goes through the saved-audio transcription queue.
-        } finally {
-            transcribing = false;
+            clearInterval(watchdog);
+            queueMicrotask(() => {
+                if (!stopped) onStatus('Recording · Live text unavailable', 'The full recording will be checked after you stop.');
+            });
         }
     }
     return {
         async attach(microphone) {
-            if (abort.signal.aborted) return;
+            if (stopped) return;
             try {
-                await audio.audioWorklet.addModule(new URL('./inspection-voice-processor.js?v=2', import.meta.url));
-                if (abort.signal.aborted) return;
+                track = microphone.getAudioTracks()[0];
+                track.addEventListener('unmute', resume);
+                document.addEventListener('click', resume);
+                resume();
+                source = audio.createMediaStreamSource(microphone);
+                lastInput = lastSpeech = performance.now();
+                watchdog = setInterval(() => {
+                    if (stopped || flushed) return;
+                    const now = performance.now();
+                    resume();
+                    if (now - lastInput > 1400 && !usingFallback && audio.createScriptProcessor) useFallback();
+                    if (blocked || request) return;
+                    if (track.muted || now - lastInput > 3000) {
+                        onStatus('Recording · No live mic signal', 'Tap the mic to stop and restart dictation.');
+                    } else if (now - lastSpeech > 3500 && !passages.length) {
+                        onStatus('Recording · No speech detected yet', 'Check your microphone or speak closer.');
+                    }
+                }, 750);
+                // Bound the wait for the module. Once connected, let the
+                // worklet buffer audio even during a slow camera frame.
+                if (audio.createScriptProcessor) startup = setTimeout(useFallback, 300);
+                if (!await ready) return useFallback();
+                clearTimeout(startup);
+                if (stopped || usingFallback) return;
                 processor = new AudioWorkletNode(audio, 'apex-voice-preview');
-                processor.port.onmessage = event => {
-                    if (abort.signal.aborted) return;
-                    const { samples, audible, final } = event.data;
-                    // Include quiet intervals in a recovered recording so the
-                    // timestamps still line up with each shutter tap.
-                    if (backup && backup.length >= 20 && !final) discardBackup();
-                    backup?.push(samples);
-                    audibleInput ||= audible;
-                    if (final) return flushed?.();
-                    if (!audible || flushed) return;
-                    if (queued.length === 2) queued.shift();
-                    queued.push(samples);
-                    void transcribe();
+                processor.onprocessorerror = useFallback;
+                processor.port.onmessage = ({ data }) => {
+                    receive(data.samples);
+                    if (data.final) flushed?.();
                 };
-                const mute = audio.createGain();
-                mute.gain.value = 0;
-                audio.createMediaStreamSource(microphone).connect(processor);
-                processor.connect(mute).connect(audio.destination);
+                source.connect(processor);
+                processor.connect(audio.destination);
             } catch {
-                stop();
+                useFallback();
             }
         },
         discardBackup,
         async recover() {
             try {
                 if (!processor || !backup) return null;
-                // Even a note shorter than one three-second preview can have audio.
-                await new Promise(resolve => {
-                    flushed = resolve;
-                    processor.port.postMessage('flush');
-                    setTimeout(resolve, 300);
-                });
-                if (!audibleInput || !backup) return null;
-                const samples = new Float32Array(backup.reduce((n, part) => n + part.length, 0));
-                let offset = 0;
-                for (const part of backup) {
-                    samples.set(part, offset);
-                    offset += part.length;
+                if (processor.port) {
+                    await new Promise(resolve => {
+                        flushed = resolve;
+                        processor.port.postMessage('flush');
+                        setTimeout(resolve, 300);
+                    });
                 }
-                return waveFile(samples, audio.sampleRate);
+                return audibleInput && backup ? waveFile(join(backup), rate) : null;
             } catch {
                 return null;
             } finally {
