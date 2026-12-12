@@ -78,17 +78,31 @@ const { chromium } = require('playwright');
         await page.locator('#savedFieldNotes').getByText('Door has a dent.', { exact: true }).waitFor();
         let transcriptions = 0;
         let previews = 0;
+        const spuriousText = 'チャンネル登録をお願いいたします。';
+        const windowNote = 'I checked the front window.';
+        const timedClips = [['ご視聴ありがとうございました。', windowNote], [spuriousText]];
+        const previewClips = [];
         let previewText = 'Live words in the field.';
         let releaseTranscript;
         const secondCameraTranscript = new Promise(resolve => { releaseTranscript = resolve; });
+        await page.route('https://api.openai.com/v1/responses', route => route.fulfill({ status: 503 }));
         await page.route('https://api.openai.com/v1/audio/transcriptions', async route => {
             const audio = route.request().postDataBuffer();
+            assert.ok(audio.includes(Buffer.from('name="language"\r\n\r\nen\r\n')),
+                'live, saved, and timestamped transcription requests specify English');
             if (audio.includes(Buffer.from('filename="live-voice.wav"'))) {
                 assert.ok(audio.includes(Buffer.from('RIFF')));
                 previews++;
-                return route.fulfill({ json: { text: previewText } });
+                return route.fulfill({ json: { text: previewClips.shift() ?? previewText } });
             }
             transcriptions++;
+            if (audio.includes(Buffer.from('name="model"\r\n\r\nwhisper-1\r\n'))) {
+                const shots = await page.evaluate(() => Object.values(InspectionStore.get().observations)
+                    .find(note => note.audioPending).cameraShots);
+                const clip = timedClips.shift();
+                const segments = clip.map((text, index) => ({ start: shots[index].at / 1000, text }));
+                return route.fulfill({ json: { text: clip.join(' '), segments } });
+            }
             const text = transcriptions === 4 ? await secondCameraTranscript : transcriptions === 5
                 ? 'I checked the baseboard.' : 'Front elevation. Downspout is aluminum and painted.';
             return route.fulfill({ json: { text } });
@@ -136,6 +150,8 @@ const { chromium } = require('playwright');
 
         const field = page.locator('#captureDock').getByLabel('Field note', { exact: true });
         assert.match(await field.inputValue(), /Downspout is aluminum and painted/);
+        // A spurious live passage must not be prefixed to the next valid preview.
+        previewClips.push(spuriousText);
         previewText = 'I checked the door';
         await start.tap();
         await page.getByText('Recording on this device…').waitFor();
@@ -180,6 +196,52 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
         await page.getByText('Voice note transcribed and saved.').waitFor();
         assert.equal(transcriptions, 6);
+
+        // Two shutter taps exercise the timestamped camera transcript. Discarding a
+        // spurious segment must not shift the next good words onto the wrong photo.
+        const recordPair = async () => {
+            const { lastNote, photoCount } = await page.evaluate(() => {
+                const record = InspectionStore.get();
+                return { lastNote: Object.values(record.observations).at(-1).id, photoCount: Object.keys(record.photos).length };
+            });
+            await start.tap();
+            await page.getByText('Recording on this device…').waitFor();
+            for (const count of [photoCount + 1, photoCount + 2]) {
+                await page.getByRole('button', { name: 'Take photo', exact: true }).tap();
+                await page.locator('#progressText').getByText(count + ' photos captured').waitFor();
+            }
+            await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+            await page.waitForFunction(previous => {
+                const latest = Object.values(InspectionStore.get().observations).at(-1);
+                return latest.id !== previous && !latest.audioPending;
+            }, lastNote);
+        };
+        await recordPair();
+        const captions = await page.evaluate(() => {
+            const record = InspectionStore.get();
+            return Object.values(record.photos).slice(-2)
+                .map(photo => record.observations[photo.fieldCaptureNoteId]?.details || '');
+        });
+        assert.deepEqual(captions, ['', windowNote]);
+        const earlierText = await field.inputValue();
+        assert.ok(earlierText.endsWith(windowNote));
+
+        // A completely rejected clip stays playable without changing the earlier notes.
+        await recordPair();
+        const result = await page.evaluate(async () => {
+            const rejected = Object.values(InspectionStore.get().observations).at(-1);
+            const audio = await InspectionStore.readStoredAsset(rejected.audioKey);
+            return {
+                needsReview: rejected.audioNeedsReview, details: rejected.details,
+                hasAudio: audio instanceof Blob && audio.size > 0
+            };
+        });
+        assert.deepEqual(result, { needsReview: true, details: '', hasAudio: true });
+        assert.equal(await field.inputValue(), earlierText);
+        assert.ok(!(await page.locator('#savedFieldNotes').innerText()).includes(spuriousText));
+        await page.getByRole('button', { name: 'Review', exact: true }).tap();
+        await page.getByRole('button', { name: 'Play voice note', exact: true }).waitFor();
+        assert.equal(transcriptions, 8, 'review does not resubmit a rejected clip');
 
         console.log('Camera dictation restarts and appends live text while earlier clips finish transcribing.');
     } finally {

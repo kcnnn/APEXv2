@@ -1,4 +1,4 @@
-import { startVoicePreview } from './inspection-voice-preview.js';
+import { startVoicePreview, transcriptionForm } from './inspection-voice-preview.js?v=2';
 import { waterRooms as builtInWaterRooms, spokenWaterRoomNames, waterSubjects, waterFixtureSubjects, waterTrimKeys, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterNarrationArea, waterFollowups } from './inspection-water-evidence.js?v=11';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
@@ -783,8 +783,9 @@ function renderReviewNotes() {
     const isGrouped = item => item.waterRoom || session.sectionOrder?.includes(item.id);
     const notes = entries.filter(note => {
         const room = subjectFor(note.fieldCaptureShot);
-        if (!note.details?.trim() && !note.audioPending) return false;
-        if (!isGrouped(room) || note.audioPending) return true;
+        if (note.audioPending || note.audioNeedsReview) return true;
+        if (!note.details?.trim()) return false;
+        if (!isGrouped(room)) return true;
         if (grouped.has(room.id)) return false;
         grouped.add(room.id);
         return true;
@@ -800,10 +801,11 @@ function renderReviewNotes() {
         }
         const text = document.createElement('p');
         const room = subjectFor(note.fieldCaptureShot);
-        text.textContent = isGrouped(room) && !note.audioPending ? sectionTranscript(room)
+        text.textContent = note.audioNeedsReview ? 'Couldn’t confirm speech in this recording.'
+            : isGrouped(room) && !note.audioPending ? sectionTranscript(room)
             : note.details?.trim() || 'Voice recording saved on this device.';
         row.append(text);
-        if (note.audioPending) {
+        if (note.audioPending || note.audioNeedsReview) {
             const button = document.createElement('button');
             button.type = 'button';
             button.textContent = 'Play voice note';
@@ -1427,6 +1429,23 @@ function setQueuedVoiceStatus(message) {
     if (!cameraVoiceActive && !recording && !recognition) ui.voiceStatus.textContent = message;
 }
 
+function recordingTranscript(result, timed) {
+    if (timed && Array.isArray(result.segments) && result.segments.length) {
+        // Keep the original timestamps. Rebuild the room context from the
+        // accepted words so an ignored segment cannot influence another shot.
+        const segments = result.segments.filter(segment =>
+            !(segment.no_speech_prob > 0.6 && segment.avg_logprob < -1))
+            .map(segment => ({ at: segment.start * 1000, text: store.cleanFieldTranscript(segment.text) }))
+            .filter(segment => segment.text);
+        return {
+            text: segments.map(segment => segment.text).join(' '),
+            segments: segments.filter(segment => Number.isFinite(segment.at))
+        };
+    }
+    if (typeof result.text !== 'string') throw new Error('Missing transcription.');
+    return { text: store.cleanFieldTranscript(result.text), segments: [] };
+}
+
 async function transcribeSavedNotes() {
     if (!navigator.onLine || !window.isAPIKeyConfigured()) return;
     transcriptionRequested = true;
@@ -1440,16 +1459,10 @@ async function transcribeSavedNotes() {
                 try {
                     const audio = await store.readStoredAsset(note.audioKey);
                     if (!audio || !navigator.onLine || !window.isAPIKeyConfigured() || store.get().id !== recordId) continue;
-                    const body = new FormData();
                     const extension = audio.type.includes('mp4') ? 'mp4' : audio.type.includes('ogg') ? 'ogg' : audio.type.includes('aac') ? 'aac' : 'webm';
-                    body.set('file', audio, 'field-note.' + extension);
                     const shots = note.cameraShots || [];
                     const timed = shots.length > 1;
-                    body.set('model', timed ? 'whisper-1' : 'gpt-4o-mini-transcribe');
-                    if (timed) {
-                        body.set('response_format', 'verbose_json');
-                        body.append('timestamp_granularities[]', 'segment');
-                    }
+                    const body = transcriptionForm(audio, 'field-note.' + extension, timed);
                     const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
                         method: 'POST', body, signal: AbortSignal.timeout(30000),
                         headers: { Authorization: 'Bearer ' + window.getAPIKey() }
@@ -1461,28 +1474,30 @@ async function transcribeSavedNotes() {
                                 : 'Recording saved. Transcription could not finish. Check OpenAI settings.');
                         continue;
                     }
-                    const { text, segments } = await response.json();
+                    const { text, segments } = recordingTranscript(await response.json(), timed);
                     const current = store.get();
-                    if (typeof text === 'string' && text.trim() && current.id === recordId &&
-                        current.observations[note.id]?.audioKey === note.audioKey) {
+                    const pending = current.observations[note.id];
+                    if (current.id !== recordId || !pending?.audioPending || pending.audioKey !== note.audioKey ||
+                        pending.details?.trim()) continue;
+                    if (text) {
                         if (shots.length) {
                             const captured = shots.filter(shot => Object.values(current.photos)
                                 .some(photo => photo.fieldCaptureBatch === shot.batch));
-                            const recognized = timed ? (segments || []).filter(segment =>
-                                Number.isFinite(segment.start) && segment.text?.trim())
-                                .map(segment => ({ at: segment.start * 1000, text: segment.text.trim() }))
-                                : [{ at: shots[0].at, text: text.trim() }];
-                            saveCameraNarration(captured, recognized, subjectFor(note.fieldCaptureShot), note, text.trim());
+                            const recognized = timed ? segments : [{ at: shots[0].at, text }];
+                            saveCameraNarration(captured, recognized, subjectFor(pending.fieldCaptureShot), pending, text);
                         } else {
-                            saveVoiceNote(text.trim(), subjectFor(note.fieldCaptureShot), true, note);
+                            saveVoiceNote(text, subjectFor(pending.fieldCaptureShot), true, pending);
                         }
-                        const preview = [...queuedVoicePreviews].find(preview => preview.noteId === note.id);
-                        queuedVoicePreviews.delete(preview);
-                        refreshVoiceField(true);
                         setQueuedVoiceStatus('Voice note transcribed and saved.');
-                    } else if (typeof text !== 'string' || !text.trim()) {
-                        setQueuedVoiceStatus('Audio saved, but transcription returned no words. Play it in Review.');
+                    } else {
+                        // Keep the original playable without sending the same quiet
+                        // clip back for transcription on every reconnect.
+                        store.saveObservation({ ...pending, audioPending: false, audioNeedsReview: true }, { clearDraft: false });
+                        setQueuedVoiceStatus('Couldn’t confirm speech. Play the recording in Review.');
                     }
+                    const preview = [...queuedVoicePreviews].find(preview => preview.noteId === note.id);
+                    queuedVoicePreviews.delete(preview);
+                    refreshVoiceField(true);
                 } catch {
                     setQueuedVoiceStatus('Recording saved. Transcription will retry when you reconnect or open Review.');
                 }
@@ -1972,7 +1987,9 @@ function startVoice(button, status, save, onUnavailable, camera) {
     };
     speech.onresult = event => {
         if (recognition !== speech) return;
-        const results = Array.from(event.results);
+        const results = Array.from(event.results, result => ({
+            isFinal: result.isFinal, text: store.cleanFieldTranscript(result[0].transcript)
+        }));
         if (camera) {
             const now = performance.now();
             camera.results = results.flatMap((result, index) => {
@@ -1982,7 +1999,7 @@ function startVoice(button, status, save, onUnavailable, camera) {
                 // with that frame even if the next tap is closer to the callback.
                 const lastShot = camera.shots.at(-1);
                 const arrivedAt = result.isFinal && times[0] <= lastShot?.at ? lastShot.at : now;
-                const sentences = result[0].transcript.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+                const sentences = result.text.split(/(?<=[.!?])\s+/).filter(Boolean);
                 let offset = 0;
                 return sentences.map(text => {
                     const at = times[offset] ?? arrivedAt;
@@ -1991,8 +2008,8 @@ function startVoice(button, status, save, onUnavailable, camera) {
                 });
             });
         }
-        const finalText = results.filter(result => result.isFinal).map(result => result[0].transcript).join(' ').trim();
-        const partialText = results.map(result => result[0].transcript).join(' ').trim();
+        const finalText = results.filter(result => result.isFinal && result.text).map(result => result.text).join(' ');
+        const partialText = results.map(result => result.text).filter(Boolean).join(' ');
         if (finalText) transcript = finalText;
         if (partialText) draft = partialText;
         if (partialText) {

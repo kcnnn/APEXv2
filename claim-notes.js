@@ -137,9 +137,9 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     // Compare relevant source fields, without duplicating photo binaries in editor storage.
     const fingerprint=record=>JSON.stringify([record.id,record.property,Object.entries(record.photos || {}).map(([id,p])=>[id,p.section,p.label,p.elevationKey,p.updatedAt,p.originalKey]),record.observations,record.absences,record.notes?.insuredInterview?.damageNotes,record.startedAt]);
     const count=()=>{byId('claimNotesCount').textContent=`${text.value.trim()?text.value.trim().split(/\s+/).length:0} words · ${text.value.length} characters`;};
-    const checkStale=()=>{const changed=source!==fingerprint(InspectionStore.get());byId('claimNotesStale').hidden=!changed;byId('claimNotesStale').textContent=changed?'The inspection has changed since this note was prepared. Your edits are kept; refresh from the record to incorporate the changes.':'';return changed;};
+    const checkStale=()=>{const changed=source!==fingerprint(InspectionStore.getForReport());byId('claimNotesStale').hidden=!changed;byId('claimNotesStale').textContent=changed?'The inspection has changed since this note was prepared. Your edits are kept; refresh from the record to incorporate the changes.':'';return changed;};
     const refresh = () => {
-        const record=InspectionStore.get();openedId=record.id;source=fingerprint(record);previousOptions=getOptions();
+        const record=InspectionStore.getForReport();openedId=record.id;source=fingerprint(record);previousOptions=getOptions();
         byId('claimNotesGaps').closest('label').hidden = usesFieldCapture(record);
         generated = buildClaimNotes(record, InspectionField.sections, InspectionField.narrative,previousOptions);
         text.value = generated; dirty = false;

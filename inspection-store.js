@@ -107,6 +107,19 @@ function normalizeWaterTrimLabel(label, photo, notes, namedRoom) {
     return label.replace(match[0], ' · ' + match[1]);
 }
 
+// Speech services sometimes produce a video sign-off in gaps between
+// utterances. Only suppress known phrases so names and units stay intact.
+function cleanFieldTranscript(text) {
+    if (typeof text !== 'string') return '';
+    const cleaned = text
+        .replace(/(?:チャンネル登録(?:を)?(?:よろしく)?お願い(?:いた)?します|ご視聴ありがとうございました)[。！？.!?]*/gu, '')
+        .replace(/(^|[.!?]\s+|\n)\s*(?:(?:please )?subscribe to (?:my|the|our|this) channel|(?:thanks|thank you) for watching)(?:[.!?]+|$)/gi, '$1')
+        .trim();
+    return /[\p{L}\p{N}]/u.test(cleaned) ? cleaned : '';
+}
+
+const legacySubscriptionLine = /(?:^|\s)チャンネル登録をお願いいたします[。.!！]?\s*$/;
+
 function readInspectionRecord() {
     try {
         const record = JSON.parse(localStorage.getItem(INSPECTION_STORE_KEY)) || {
@@ -128,6 +141,17 @@ function readInspectionRecord() {
         for (const section of namedSections) section.label = captureRoomLabel(section.label);
         const namedWaterRooms = new Set(namedSections.filter(section => section.waterRoom).map(section => section.id));
         for (const note of Object.values(record.observations)) {
+            // Older field recordings could save this line verbatim. Preserve the
+            // original transcript and all photo/audio links on the device.
+            if (note.dictated && note.fieldCaptureShot && !note.originalDictation &&
+                typeof note.details === 'string' && legacySubscriptionLine.test(note.details)) {
+                note.originalDictation = note.details;
+                note.details = note.details.replace(legacySubscriptionLine, '').trimEnd();
+                if (!note.details && note.audioKey) {
+                    note.audioPending = false;
+                    note.audioNeedsReview = true;
+                }
+            }
             if (typeof note.location === 'string' && (namedWaterRooms.has(note.fieldCaptureShot) || note.fieldCaptureShot?.startsWith('water-'))) {
                 note.location = captureRoomLabel(note.location);
             }
@@ -230,6 +254,16 @@ window.InspectionStore = {
         writeInspectionRecord({ startedAt: new Date().toISOString(), photos: {}, absences: {}, notes: {} });
     },
     get: readInspectionRecord,
+    cleanFieldTranscript,
+    getForReport() {
+        // Omit unconfirmed speech and original, unfiltered text from the report copy.
+        const record = readInspectionRecord();
+        for (const [id, note] of Object.entries(record.observations)) {
+            if (!note.details && (note.audioNeedsReview || note.originalDictation)) delete record.observations[id];
+            delete note.originalDictation;
+        }
+        return record;
+    },
     hailSteps() {
         const record=readInspectionRecord(),steps=['Test Square Full View','Hail Hit Closeup 1','Hail Hit Closeup 2','Hail Hit Closeup 3'];
         return (record.notes?.hailSlopes || []).flatMap(s=>steps.map((step,index)=>({label:`${s.name} · ${step}`,url:`hail-test-square.html?slope=${encodeURIComponent(s.id)}&item=${index}`})));

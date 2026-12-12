@@ -23,6 +23,19 @@ function waveFile(samples, sampleRate) {
     return new Blob([buffer], { type: 'audio/wav' });
 }
 
+// Use the same language for live previews, saved audio and timed camera clips.
+export function transcriptionForm(file, filename, timed = false) {
+    const form = new FormData();
+    form.set('file', file, filename);
+    form.set('language', 'en');
+    form.set('model', timed ? 'whisper-1' : 'gpt-4o-mini-transcribe');
+    if (timed) {
+        form.set('response_format', 'verbose_json');
+        form.append('timestamp_granularities[]', 'segment');
+    }
+    return form;
+}
+
 export function startVoicePreview(onText) {
     if (!navigator.onLine || !window.isAPIKeyConfigured() || !window.AudioContext || !window.AudioWorkletNode) return;
     let audio;
@@ -48,9 +61,7 @@ export function startVoicePreview(onText) {
         try {
             while (queued.length && !abort.signal.aborted) {
                 if (!navigator.onLine || !window.isAPIKeyConfigured()) break;
-                const form = new FormData();
-                form.set('file', waveFile(queued.shift(), audio.sampleRate), 'live-voice.wav');
-                form.set('model', 'gpt-4o-mini-transcribe');
+                const form = transcriptionForm(waveFile(queued.shift(), audio.sampleRate), 'live-voice.wav');
                 const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
                     method: 'POST', body: form,
                     headers: { Authorization: 'Bearer ' + window.getAPIKey() },
@@ -60,9 +71,9 @@ export function startVoicePreview(onText) {
                     if ([401, 403, 429].includes(response.status)) stop();
                     continue;
                 }
-                const { text } = await response.json();
-                if (!abort.signal.aborted && typeof text === 'string' && text.trim()) {
-                    passages.push(text.trim());
+                const text = window.InspectionStore.cleanFieldTranscript((await response.json()).text);
+                if (!abort.signal.aborted && text) {
+                    passages.push(text);
                     onText(passages.join(' '));
                 }
             }

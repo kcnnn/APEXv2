@@ -34,7 +34,7 @@ function appendReviewPhotoLinks(card, references) {
 }
 
 function renderInspectionReview() {
-    const record = InspectionStore.get();
+    const record = InspectionStore.getForReport();
     const { escape, narrative, sections } = InspectionField;
     const photoLabel = photo => photo.guidedLabel || photo.label;
     const photos = Object.entries(record.photos || {});
