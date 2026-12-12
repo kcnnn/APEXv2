@@ -124,15 +124,26 @@ li button { width: 100%; justify-content: flex-start; text-align: left; }
 .capture-controls button { background: var(--canvas); min-height: 52px; padding: .6rem .35rem; }
 #captureStatus, #voiceStatus, #voiceSetup { font-size: .88rem; margin: .6rem .25rem 0; }
 #voiceSetup { display: block; }
-/* Live capture uses the available screen. The frame stays uncropped and
-   the control row remains reachable while scrolling to the section notes. */
+/* Keep one camera screen as Safari's toolbars expand, collapse or rotate.
+   Only the transcript and explicitly opened dialogs need internal scrolling. */
+html:has(#captureDock[data-live]), body:has(#captureDock[data-live]) {
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: #09090a;
+}
 main:has(#captureDock[data-live]) {
+    position: fixed;
+    inset: 0;
     max-width: 72rem;
+    height: 100dvh;
+    margin: 0 auto;
     padding: 0;
+    overflow: clip;
 }
 main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
 #capture:has([data-live]) {
     position: relative;
+    height: 100%;
     --safe-left: env(safe-area-inset-left, 0px);
     --safe-right: env(safe-area-inset-right, 0px);
     --safe-top: env(safe-area-inset-top, 0px);
@@ -140,10 +151,6 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     --controls: 5.25rem;
     --rail: 0px;
     --glass: rgb(16 17 20 / 68%);
-}
-#capture:has([data-live]) .capture-details {
-    padding: .5rem max(1rem, var(--safe-right)) max(2rem, var(--safe-bottom)) max(1rem, var(--safe-left));
-    background: var(--canvas);
 }
 #capture:has([data-live]) .capture-toolbar {
     position: absolute;
@@ -154,7 +161,7 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     color: white;
 }
 #capture:has([data-live]) :is(#newCaptureSection, #reviewButton, #progressText, #connectionStatus),
-[data-live] :is(#cameraTarget, #sectionPrompt, #voiceStatus, #cameraPrompts, #closeCamera) {
+[data-live] :is(#cameraTarget, #sectionPrompt, #voiceStatus, #closeCamera) {
     color: white;
     background: var(--glass);
     border-radius: 22px;
@@ -187,13 +194,11 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     font-size: .78rem;
 }
 .capture-dock[data-live] {
-    position: sticky;
-    top: calc(var(--controls) + var(--safe-bottom) - 100dvh);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto auto auto auto var(--controls);
     align-items: center;
-    height: 100dvh;
+    height: 100%;
     box-sizing: border-box;
     padding: 0 0 var(--safe-bottom);
     border-radius: 0;
@@ -256,7 +261,7 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
 [data-live] #captureStatus { grid-area: 3 / 1 / 4 / -1; }
 [data-live] #voiceSetup { grid-area: 4 / 1 / 5 / -1; }
 [data-live] :is(#captureStatus, #voiceSetup) { color: #fff; margin: .4rem .75rem; }
-#capture[data-retake] :is(#newCaptureSection, #voice, #voiceFallback, #cameraInfo, #voiceSetup, .capture-details) { display: none; }
+#capture[data-retake] :is(#newCaptureSection, #voice, #voiceFallback, #cameraInfo, #voiceSetup) { display: none; }
 #capture:not([data-retake]) #retakeReference { display: none; }
 #retakeReference {
     grid-area: 6 / 1;
@@ -317,14 +322,15 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     border: 0;
 }
 [data-live] textarea::placeholder { color: #d4d5da; }
-.capture-dock:not([data-live]) :is(#cameraPrompts, #cameraFollowup) { display: none; }
+.capture-dock:not([data-live]) #cameraFollowup { display: none; }
 [data-live] #cameraInfo {
     grid-area: 1 / 1 / 2 / -1;
     position: relative;
     align-self: end;
     display: flex;
-    align-items: center;
-    gap: .5rem;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .15rem;
     margin: .25rem .8rem;
     pointer-events: none;
 }
@@ -334,12 +340,8 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     padding: .35rem .65rem;
 }
 [data-live] #cameraInfo:has(#cameraFollowup:not([hidden])) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: .15rem .45rem;
     margin-bottom: .5rem;
 }
-[data-live] #voiceStatus { grid-column: 1 / -1; justify-self: start; }
 [data-live] #cameraFollowup {
     pointer-events: auto;
     background: rgb(255 255 255 / 94%);
@@ -354,24 +356,6 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     box-shadow: 0 1px 8px #0002;
 }
 [data-live] #cameraFollowup::before { color: var(--accent); }
-[data-live] #cameraPrompts {
-    pointer-events: auto;
-    min-height: 44px;
-    min-width: 44px;
-    flex: none;
-    margin-left: auto;
-    font-size: .85rem;
-    padding: .45rem .85rem;
-}
-#cameraPrompts::after {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border: solid currentColor;
-    border-width: 0 2px 2px 0;
-    transform: translateY(-2px) rotate(45deg);
-}
-#capture:has([data-live]) #fieldFollowups { scroll-margin-top: calc(var(--controls) + var(--safe-bottom) + .5rem); }
 [data-live]:has(#voice[data-recording]) #voiceStatus:not(:empty)::before {
     content: ""; display: inline-block; width: 7px; height: 7px; margin-right: .42rem; border-radius: 50%; background: #ff6069;
     box-shadow: 0 0 0 var(--mic-level, 0px) rgb(255 96 105 / 35%);
@@ -601,22 +585,14 @@ dialog .capture-heading button, #newSectionChoices button, #newSectionDialog .se
     main { max-width: 55rem; }
 }
 
-/* The landscape shutter stays beside the full-height viewfinder, even
-   when the adjuster scrolls up the section notes. */
+/* Keep the landscape shutter beside the full-height viewfinder. */
 @media (orientation: landscape) and (min-width: 521px) {
     #capture:has([data-live]) { --rail: 6.4rem; }
-    #capture:has([data-live]) .capture-details {
-        position: relative;
-        margin-right: calc(var(--rail) + var(--safe-right));
-        padding-right: 1rem;
-    }
     .capture-dock[data-live] {
-        top: 0;
         grid-template-columns: minmax(0, 1fr) var(--rail);
         grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
         padding: 0 var(--safe-right) 0 0;
     }
-    #capture:has([data-live]) #fieldFollowups { scroll-margin-top: calc(var(--safe-top) + .5rem); }
     #cameraPanel, [data-live] :is(#cameraTarget, #sectionPrompt, #cameraInfo, #captureStatus, #voiceSetup, #deviceCamera),
     [data-live] #voiceFallback[data-listening] { grid-area: 1 / 1 / -1 / 2; }
     [data-live] #voice, #retakeReference { grid-area: 1 / 2; }

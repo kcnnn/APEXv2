@@ -11,8 +11,19 @@ const { chromium } = require('playwright');
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
+        // Let the fake microphone deliver real audio before stopping each take.
+        await page.addInitScript(() => {
+            const start = MediaRecorder.prototype.start;
+            MediaRecorder.prototype.start = function (...args) {
+                window.hasRecordedAudio = false;
+                this.addEventListener('dataavailable', event => {
+                    if (event.data.size) window.hasRecordedAudio = true;
+                });
+                return start.apply(this, args);
+            };
+        });
         const apiCalls = [];
-        await context.route('https://api.openai.com/v1/responses', route => {
+        await context.route('https://api.openai.com/v1/responses', async route => {
             const request = route.request().postDataJSON();
             if (request.text?.format?.name === 'inspection_section_check') {
                 return route.fulfill({ json: { output_text: JSON.stringify({ signals: [] }) } });
@@ -23,17 +34,23 @@ const { chromium } = require('playwright');
             const content = request.input[0].content;
             const input = JSON.parse(content[1].text);
             apiCalls.push(input);
+            // A late transcript can recheck either picture in any order.
+            const wide = await page.evaluate(async url => {
+                const image = new Image();
+                image.src = url;
+                await image.decode();
+                return image.naturalWidth > image.naturalHeight;
+            }, content[2].image_url);
             const details = input.location === 'Roof · Front slope'
                 ? { subject: 'Shingle', view: 'Close-up' }
-                : apiCalls.filter(call => call.location === 'Elevation · Front').length === 1
-                    ? { subject: '', view: 'Overview' } : { subject: 'Window', view: 'Close-up' };
+                : wide ? { subject: '', view: 'Overview' } : { subject: 'Window', view: 'Close-up' };
             const text = JSON.stringify({ issue: '', ...details });
             return route.fulfill({ json: { output: [{ content: [{ type: 'output_text', text }] }] } });
         });
+        const words = ['Front elevation overview.', 'Roof overview.', 'Front slope, eight hits per square.'];
         let transcriptions = 0;
         await context.route('https://api.openai.com/v1/audio/transcriptions', route => {
-            transcriptions++;
-            return route.fulfill({ json: { text: 'Front slope, eight hits per square.' } });
+            return route.fulfill({ json: { text: words[transcriptions++] || 'Slope overview.' } });
         });
         const baseURL = process.env.APEX_TEST_URL || 'http://127.0.0.1:8000';
         const url = baseURL + '/inspection-capture.html';
@@ -49,18 +66,26 @@ const { chromium } = require('playwright');
         await page.getByText(/Offline · Photos and notes/).waitFor();
         assert.deepEqual(await page.locator('#subjects summary').allTextContents(), ['Elevations', 'Roof', 'Interior / Other']);
         assert.deepEqual(await page.locator('#subjects details[open] summary').allTextContents(), ['Elevations']);
-        const png = await page.evaluate(() => {
+        const png = await page.evaluate(() => [64, 128].map(width => {
             const canvas = document.createElement('canvas');
-            canvas.width = canvas.height = 64;
+            canvas.width = width;
+            canvas.height = 64;
             const context = canvas.getContext('2d');
             context.fillStyle = '#777';
-            context.fillRect(0, 0, 64, 64);
+            context.fillRect(0, 0, width, 64);
             return canvas.toDataURL('image/png').split(',')[1];
-        });
+        }));
         const upload = async name => {
             const chooser = page.waitForEvent('filechooser');
             await page.getByRole('button', { name: 'Add photo' }).click();
-            await (await chooser).setFiles({ name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+            await (await chooser).setFiles({ name, mimeType: 'image/png', buffer: Buffer.from(png[name === 'wide.png' ? 1 : 0], 'base64') });
+        };
+        const finishSection = async () => {
+            await page.getByText('Recording on this device…').waitFor();
+            await page.waitForFunction(() => window.hasRecordedAudio);
+            assert.ok(await page.locator('#photoLocations').isHidden());
+            await page.locator('#closeCamera').click();
+            await page.locator('#voiceStatus').getByText('Voice recording saved on this device.', { exact: true }).waitFor();
         };
         await page.locator('#photoLocations > summary').click();
         await page.getByRole('button', { name: 'Front elevation', exact: true }).click();
@@ -68,6 +93,7 @@ const { chromium } = require('playwright');
         await page.getByText('1 photo captured', { exact: true }).filter({ visible: true }).waitFor();
         await upload('window.png');
         await page.getByText('2 photos captured', { exact: true }).filter({ visible: true }).waitFor();
+        await finishSection();
         const roofSection = page.locator('#subjects summary').filter({ hasText: /^Roof$/ });
         await roofSection.click();
         assert.deepEqual(await page.locator('#subjects details[open] summary').allTextContents(), ['Roof']);
@@ -77,8 +103,10 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Roof', exact: true }).click();
         await upload('shingle.png');
         await page.getByText('3 photos captured', { exact: true }).filter({ visible: true }).waitFor();
+        await finishSection();
         await page.getByRole('button', { name: 'Front slope', exact: true }).click();
         await page.getByText('Recording on this device…').waitFor();
+        await page.waitForFunction(() => window.hasRecordedAudio);
         await page.getByRole('button', { name: 'Stop voice note', exact: true }).press('Space');
         await page.getByText('Voice recording saved on this device.', { exact: true }).waitFor();
         assert.equal(apiCalls.length, 0);
@@ -91,19 +119,24 @@ const { chromium } = require('playwright');
         await page.locator('#reviewPhotoDialog').getByRole('button', { name: 'Close' }).click();
         await page.reload();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
-        await page.locator('#reviewNoteList').getByText('Voice recording saved on this device.', { exact: true }).waitFor();
+        const recordings = page.locator('#reviewNoteList').getByText('Voice recording saved on this device.', { exact: true });
+        await recordings.first().waitFor();
+        assert.equal(await recordings.count(), 3);
         assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos).at(-1).label), 'Roof · Front slope');
         await context.setOffline(false);
         await page.waitForFunction(() => {
             const record = InspectionStore.get();
-            return Object.values(record.photos).some(photo => photo.guidedLabel === 'Roof · Front slope · Shingle · Close-up') &&
+            return Object.values(record.photos).every(photo => photo.guidedLabel &&
+                record.notes['fieldPhotoReview:' + photo.revision]?.context) &&
                 Object.values(record.observations).some(note => note.hitsPerSquare === 8 && !note.audioPending);
         });
         const photos = await page.evaluate(() => Object.values(InspectionStore.get().photos));
         assert.deepEqual(photos.map(photo => photo.guidedLabel), [
             'Elevation · Front · Overview', 'Elevation · Front · Window · Close-up', 'Roof · Front slope · Shingle · Close-up'
         ]);
-        assert.equal(transcriptions, 1);
+        assert.equal(transcriptions, 3);
+        assert.deepEqual(await page.evaluate(() => Object.values(InspectionStore.get().observations)
+            .filter(note => note.audioKey).map(note => note.details)), words);
         await context.setOffline(true);
         await page.goto(baseURL + '/inspection-review.html');
         await page.getByRole('heading', { name: 'Roof · Front slope · Shingle · Close-up' }).waitFor();

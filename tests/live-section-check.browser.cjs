@@ -62,6 +62,7 @@ const { chromium } = require('playwright');
         await action.waitFor({ timeout: 7000 });
         assert.deepEqual(notes[0], { section: 'Bathroom', notes: words });
         assert.ok(await page.locator('#voice[data-recording]').isVisible());
+        assert.ok(await page.locator('.capture-details').isHidden());
         assert.equal(await page.locator('#savedFieldNotes p').count(), 0);
         await action.tap();
         await shutter.tap();
@@ -88,7 +89,8 @@ const { chromium } = require('playwright');
             const record = InspectionStore.get();
             return Object.values(record.photos)[2]?.guidedLabel === 'Bathroom · Drywall · Texture';
         });
-        assert.ok(await reminder.isHidden() && await action.isHidden());
+        assert.equal(await reminder.count(), 0);
+        assert.ok(await action.isHidden() && await page.locator('.capture-details').isHidden());
         assert.deepEqual(errors, []);
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

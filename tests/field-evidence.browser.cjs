@@ -70,6 +70,9 @@ const { chromium } = require('playwright');
         const measurement = page.getByRole('button', { name: 'Take a close-up of the downspout with a readable tape measure.' });
         await page.getByRole('button', { name: 'Open camera' }).click();
         await shutter.click();
+        await page.locator('#photoCheckMessage').getByText('OpenAI is limiting photo checks.').waitFor({ state: 'attached' });
+        assert.ok(await page.locator('#photoCheckStatus').isHidden());
+        await page.locator('#closeCamera').click();
         await page.getByText('OpenAI is limiting photo checks.').waitFor();
         await page.getByRole('button', { name: 'Retry photo checks' }).click();
         await measurement.waitFor();
@@ -77,11 +80,13 @@ const { chromium } = require('playwright');
         await page.getByText('Note the downspout material (aluminum, plastic, steel, or other) and whether it is painted.', { exact: true }).waitFor();
         assert.equal(elevationImageCounts[0], 3);
 
-        await page.getByRole('button', { name: 'Close camera' }).click();
         await page.evaluate(note => { window.mockTranscript = note; }, transcript);
         await page.locator('#photoLocations > summary').click();
         await page.getByRole('button', { name: 'Front elevation', exact: true }).click();
         await page.getByRole('button', { name: 'Stop voice note' }).click();
+        await page.locator('#cameraFollowup').filter({ hasText: /mechanical damage/ }).waitFor();
+        assert.ok(await page.locator('#savedFieldNotes').isHidden());
+        await page.locator('#closeCamera').click();
         const damage = page.getByRole('button', { name: 'Take a close-up of the mechanical damage at the bottom right corner of the door.' });
         await page.locator('#savedFieldNotes').getByText(transcript, { exact: true }).waitFor();
         assert.equal(await page.getByText(/Note the downspout material/).count(), 0);
@@ -98,13 +103,16 @@ const { chromium } = require('playwright');
             .some(check => check?.documentedDamage?.length && check.subjectId === 'front'));
         assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos)
             .find(photo => photo.fieldCaptureTask === 'damage').label), 'Elevation · Front · Door · Mechanical damage at bottom right corner');
-        await damage.waitFor({ state: 'hidden' });
-        await measurement.click();
-        await page.locator('#cameraPanel').waitFor({ state: 'visible' });
+        assert.ok(await page.locator('#captureDetails').isHidden());
+        assert.ok(await page.locator('#voice[data-recording]').isVisible());
+        await page.locator('#cameraFollowup').filter({ hasText: /downspout/i }).click();
         await shutter.click();
         await page.waitForFunction(() => Object.values(InspectionStore.get().photos)
             .some(photo => photo.guidedLabel === 'Elevation · Front · 2.5-inch downspout · Measurement'));
-        await measurement.waitFor({ state: 'hidden' });
+        assert.ok(await page.locator('#captureDetails').isHidden());
+        assert.ok(await shutter.isVisible());
+        await page.locator('#closeCamera').click();
+        assert.equal(await measurement.count(), 0);
         await page.getByText('Downspout measurement recorded', { exact: true }).waitFor();
         assert.ok(requests.some(request => request.location === 'Elevation · Right' && !request.inspectorNotes));
         assert.ok(requests.some(request => request.capturePurpose === 'damage' && request.inspectorNotes.includes(transcript)));
@@ -113,14 +121,17 @@ const { chromium } = require('playwright');
         assert.equal(await page.getByRole('button', { name: /Elevation · Front · Take a close-up of the downspout/ }).count(), 0);
         await page.getByRole('button', { name: 'Back to capture' }).click();
         await page.locator('#photoLocations > summary').click();
+        await page.evaluate(() => { window.mockTranscript = 'This is the left elevation.'; });
         await page.getByRole('button', { name: 'Left elevation', exact: true }).click();
         await shutter.click();
         await page.locator('#progressText').getByText('4 photos captured').waitFor();
+        await page.locator('#closeCamera').click();
         const manual = page.getByRole('button', { name: 'Downspout present · Take measurement photo', exact: true });
         await manual.click();
         await page.locator('#cameraTarget').getByText('Take a close-up of the downspout with a readable tape measure.').waitFor();
         await page.locator('#cameraPanel').waitFor({ state: 'visible' });
-        await page.locator('#savedFieldNotes').getByText('Downspout present.', { exact: true }).waitFor();
+        await page.locator('#savedFieldNotes').getByText('Downspout present.', { exact: true }).waitFor({ state: 'attached' });
+        assert.ok(await page.locator('#savedFieldNotes').isHidden());
 
         // A requested measurement is only a downspout photo until the scale is readable.
         measuredSize = null;
@@ -131,7 +142,8 @@ const { chromium } = require('playwright');
             return last.fieldCaptureTask === 'measurement' && last.fieldCaptureShot === 'left' &&
                 !!record.notes['fieldPhotoReview:' + last.revision];
         });
-        await measurement.waitFor();
+        await page.locator('#cameraFollowup').filter({ hasText: /downspout/i }).waitFor();
+        assert.ok(await page.locator('#captureDetails').isHidden());
         assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().photos).at(-1).label),
             'Elevation · Left · Downspout');
 

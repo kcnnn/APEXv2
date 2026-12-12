@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
     <link rel="stylesheet" href="apex-ui.css">
-    <link rel="stylesheet" href="inspection-capture.css?v=30">
+    <link rel="stylesheet" href="inspection-capture.css?v=31">
 </head>
 <body>
     <main>
@@ -79,11 +79,10 @@
                 <div id="cameraInfo">
                     <p id="voiceStatus" role="status"></p>
                     <button id="cameraFollowup" type="button" class="icon camera-icon" aria-live="polite" hidden></button>
-                    <button id="cameraPrompts" type="button" aria-controls="fieldFollowups" hidden></button>
                 </div>
                 <a id="voiceSetup" hidden></a>
             </div>
-            <div class="capture-details">
+            <div class="capture-details" id="captureDetails">
                 <div class="note-entry">
                     <button id="typeVoiceNote" class="icon edit-icon" type="button" aria-controls="voiceFallback" aria-expanded="false">Type a note</button>
                     <form id="voiceFallback" hidden>
@@ -108,7 +107,7 @@
                         <button id="clarifyPhotoLocation" type="button">Add location to note</button>
                     </div>
                     <section id="fieldFollowups" hidden aria-labelledby="fieldFollowupsTitle">
-                        <h2 id="fieldFollowupsTitle" tabindex="-1">Photos to take</h2>
+                        <h2 id="fieldFollowupsTitle">Photos to take</h2>
                         <ul></ul>
                     </section>
                     <button id="measureDownspout" type="button" hidden>Downspout present · Take measurement photo</button>
@@ -209,6 +208,6 @@
     </main>
     <script src="inspection-store.js?v=21"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=55"></script>
+    <script type="module" src="inspection-capture.js?v=56"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

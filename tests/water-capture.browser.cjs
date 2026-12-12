@@ -128,6 +128,8 @@ const { chromium } = require('playwright');
         await page.waitForFunction(() => Object.values(InspectionStore.get().photos).some(photo =>
             photo.fieldCaptureTask === 'water-moisture' &&
             Array.isArray(InspectionStore.get().notes['fieldPhotoReview:' + photo.revision]?.waterEvidence)));
+        assert.ok(await page.locator('.capture-details').isHidden());
+        await page.locator('#closeCamera').click();
         await moisture.waitFor();
         readable = true;
         await moisture.click();
@@ -147,22 +149,25 @@ const { chromium } = require('playwright');
                 return photos.length > previousCount && !photo.fieldCaptureTask && !!record.notes['fieldPhotoReview:' + photo.revision];
             }, before);
         };
-        const baseboard = followups.getByRole('button', { name: /baseboard profile/ });
+        // The checklist continues to update in the background without opening
+        // a panel underneath the live viewfinder.
+        const baseboard = followups.locator('button').filter({ hasText: /baseboard profile/ });
         checkRoomFraming = true;
         await takeRegularPhoto({ subject: 'Floor', waterEvidence: ['baseboard-present'] });
         checkRoomFraming = false;
         await takeRegularPhoto({ subject: 'Baseboard measurement', waterEvidence: ['baseboard'] });
-        await baseboard.waitFor();
+        await baseboard.waitFor({ state: 'attached' });
+        assert.ok(await baseboard.isHidden());
         assert.equal(await page.evaluate(() => {
             const record = InspectionStore.get();
             const last = Object.values(record.photos).at(-1);
             return last.guidedLabel;
         }), 'Bathroom · Hall · Baseboard');
         await takeRegularPhoto({ issue: 'Photo appears blurry', waterEvidence: ['baseboard'] });
-        await baseboard.waitFor();
+        await baseboard.waitFor({ state: 'attached' });
         tape = 'baseboard';
         await takeRegularPhoto({ subject: 'Baseboard measurement', waterEvidence: ['baseboard'] });
-        await baseboard.waitFor({ state: 'hidden' });
+        await baseboard.waitFor({ state: 'detached' });
         tape = '';
         await takeRegularPhoto({ subject: 'Cabinet hinge', waterArea: 'Separate cabinet', waterEvidence: ['hinge'] });
         await takeRegularPhoto({ subject: 'Floor carpeting', waterFraming: 'detail', waterEvidence: [] });

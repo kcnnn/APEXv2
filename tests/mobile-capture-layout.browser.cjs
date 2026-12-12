@@ -1,13 +1,41 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
+async function checkCameraOnly(page) {
+    const state = await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const dock = document.querySelector('#captureDock[data-live]').getBoundingClientRect();
+        const visibleDetails = [...document.querySelectorAll('.capture-details, .capture-details *, #cameraPrompts')]
+            .filter(node => node.getClientRects().length).map(node => node.id || node.tagName);
+        return { visibleDetails, scrollY, top: dock.top, bottom: dock.bottom, height: innerHeight };
+    });
+    assert.deepEqual(state.visibleDetails, [], 'no controls from the details panel are laid out below the camera');
+    assert.equal(state.scrollY, 0, 'the page cannot scroll past the live viewfinder');
+    assert.ok(Math.abs(state.top) <= 1 && Math.abs(state.bottom - state.height) <= 1,
+        'camera fills the current viewport');
+}
+
+async function swipeUp(page) {
+    const cdp = await page.context().newCDPSession(page);
+    const { width, height } = page.viewportSize();
+    for (const [i, fraction] of [.58, .48, .38, .28, .18].entries()) {
+        await cdp.send('Input.dispatchTouchEvent', {
+            type: i ? 'touchMove' : 'touchStart',
+            touchPoints: [{ x: width * .4, y: height * fraction }]
+        });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    assert.equal(await page.evaluate(() => window.scrollY), 0, 'swiping the live camera cannot reveal the page below');
+}
+
 async function checkViewfinder(browser, url, portrait, landscape) {
     const page = await browser.newPage({ viewport: portrait, hasTouch: true, isMobile: true });
     await page.addInitScript(() => {
         window.SpeechRecognition = class {
             start() {
                 this.onstart();
-                this.onresult({ results: [[{ transcript: 'Here is the overview of the bathroom.' }]] });
+                this.onresult({ results: [[{ transcript: 'Here is the overview of the bathroom. There is drywall.' }]] });
             }
             stop() { this.onend(); }
         };
@@ -45,6 +73,7 @@ async function checkViewfinder(browser, url, portrait, landscape) {
         }
         await page.waitForFunction(width => document.querySelector('#preview').videoWidth === width &&
             !document.querySelector('#shutter').disabled, viewport === portrait ? 540 : 960);
+        await checkCameraOnly(page);
         const frame = await page.locator('#preview').evaluate(video => {
             // Measure the picture itself, excluding any black bars in the video element.
             const rect = video.getBoundingClientRect();
@@ -71,17 +100,16 @@ async function checkViewfinder(browser, url, portrait, landscape) {
         if (viewport === portrait) await page.locator('#shutter').tap();
     }
     await page.getByRole('button', { name: 'Stop voice note' }).tap();
-    await page.locator('#cameraPrompts').tap();
-    const meter = page.locator('#fieldFollowups').getByRole('button', { name: /moisture meter/ });
-    await meter.waitFor();
-    assert.ok(await page.evaluate(() => scrollY > 0), 'the shortcut reveals the section prompts');
-    await meter.tap();
-    await page.waitForFunction(() => scrollY === 0);
-    assert.match(await page.locator('#cameraTarget').innerText(), /moisture meter/);
+    await page.locator('#cameraFollowup').filter({ hasText: /texture/i }).tap();
+    await checkCameraOnly(page);
+    assert.match(await page.locator('#cameraTarget').innerText(), /texture/i);
     assert.ok(await page.evaluate(() => document.querySelector('#preview').srcObject === window.feed),
-        'choosing a follow-up restores the full viewfinder without restarting the stream');
+        'choosing an inline follow-up keeps the viewfinder live');
     await page.locator('#closeCamera').tap();
     assert.equal(await page.evaluate(() => window.feed.active), false);
+    await page.locator('#fieldFollowups').getByRole('button', { name: /moisture meter/ }).waitFor();
+    await page.locator('#savedFieldNotes').getByText(/overview of the bathroom/).waitFor();
+    await page.locator('#sectionPicker').waitFor();
     await page.waitForFunction(() => Object.values(InspectionStore.get().photos)[0]?.storageStatus === 'saved');
     const original = await page.evaluate(async () => {
         const image = new Image();
@@ -124,9 +152,10 @@ async function checkViewfinder(browser, url, portrait, landscape) {
         await page.waitForFunction(() => !document.querySelector('#shutter').disabled);
         await page.evaluate(() => { window.originalStream = document.querySelector('video').srcObject; });
 
-        for (const viewport of [portrait, landscape, { width: 320, height: 568 }, portrait]) {
+        // Shrinking and expanding the browser toolbar changes the available height.
+        for (const viewport of [portrait, { width: 390, height: 635 }, portrait, landscape, { width: 320, height: 568 }, portrait]) {
             await page.setViewportSize(viewport);
-            await page.evaluate(() => window.scrollTo(0, document.querySelector('#photoLocations').offsetTop));
+            await checkCameraOnly(page);
             for (const id of ['shutter', 'voice', 'addPhoto']) {
                 const box = await page.locator('#' + id).boundingBox();
                 assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, id + ' is reachable');
@@ -141,7 +170,18 @@ async function checkViewfinder(browser, url, portrait, landscape) {
             }
         }
 
+        await shutter.tap();
+        await page.locator('#progressText').getByText('1 photo captured').waitFor();
+        await swipeUp(page);
+        await checkCameraOnly(page);
         await page.getByRole('button', { name: 'Stop voice note' }).tap();
+        await page.locator('#voice:enabled:not([data-recording])').waitFor();
+        await checkCameraOnly(page);
+        await page.locator('#voice').tap();
+        await page.locator('#voice[data-recording]').waitFor();
+        await checkCameraOnly(page);
+        await page.locator('#closeCamera').tap();
+        await page.locator('#photoLocations').waitFor();
         await page.getByRole('button', { name: 'Type a note' }).tap();
         const note = page.getByLabel('Field note', { exact: true });
         await note.fill('Window screen damaged at front elevation.');
@@ -154,9 +194,17 @@ async function checkViewfinder(browser, url, portrait, landscape) {
         assert.equal(await note.evaluate(element => element === document.activeElement), true);
         await page.getByRole('button', { name: 'Save note' }).tap();
         await page.getByText('Note saved on this device.', { exact: true }).waitFor();
-        assert.equal(await page.evaluate(() => document.querySelector('video').srcObject === window.originalStream), true);
+        await page.getByRole('button', { name: 'Open camera' }).tap();
+        await page.locator('#shutter:enabled').waitFor();
+        await checkCameraOnly(page);
         await shutter.tap();
-        await page.locator('#progressText').getByText('1 photo captured').waitFor();
+        await page.locator('#progressText').getByText('2 photos captured').waitFor();
+        await page.locator('#newCaptureSection').tap();
+        await page.locator('#nameCaptureSection').waitFor();
+        await page.locator('#shutter:enabled').waitFor();
+        await checkCameraOnly(page);
+        await swipeUp(page);
+        await checkCameraOnly(page);
         await page.close();
         await checkViewfinder(browser, url, portrait, landscape);
         console.log('Portrait and landscape camera controls, focus retention, and text entry passed.');

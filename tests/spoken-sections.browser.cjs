@@ -87,7 +87,7 @@ const { chromium } = require('playwright');
         const picker = page.locator('#sectionPicker');
         const liveCapture = () => page.evaluate(() => ({
             section: InspectionStore.get().notes.fieldCapture.activeSection,
-            video: document.querySelector('#preview').srcObject.getVideoTracks()[0].id,
+            video: document.querySelector('#preview').srcObject?.getVideoTracks()[0].id,
             speechStarts: window.speechStarts
         }));
         const requestSwitch = async action => {
@@ -99,7 +99,8 @@ const { chromium } = require('playwright');
             assert.equal(await page.locator('dialog[open]').count(), 0);
             assert.equal(await picker.inputValue(), before.section);
             assert.deepEqual(await liveCapture(), before);
-            assert.ok(await shutter.isVisible() && await listening.isVisible());
+            assert.equal(await shutter.isVisible(), !!before.video);
+            assert.equal(await listening.isVisible(), !!before.video);
         };
         assert.equal(await picker.inputValue(), third.fieldCaptureShot);
         await picker.selectOption(first.fieldCaptureShot);
@@ -208,6 +209,9 @@ const { chromium } = require('playwright');
         // The picker must defer its switch too. This time name the section
         // manually and verify that both previous photos stayed behind.
         await takeAndDescribe(unnamed);
+        assert.ok(await picker.isHidden());
+        await page.locator('#closeCamera').tap();
+        await resume.waitFor();
         await requestSwitch(() => picker.selectOption('rear'));
         await page.locator('#nameCaptureSection').tap();
         await page.locator('#newSectionChoices').getByText('Office', { exact: true }).tap();

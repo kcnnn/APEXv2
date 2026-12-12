@@ -77,6 +77,7 @@ const { chromium } = require('playwright');
         // Only the photo mentions a wall. The actionable reminder must be visible
         // at the bottom without scrolling, leaving the original mic session live.
         await action.waitFor();
+        assert.ok(await page.locator('.capture-details').isHidden());
         assert.equal(checks[0].location, 'Bathroom');
         assert.ok(await action.evaluate(button => {
             const { x, y, width, height } = button.getBoundingClientRect();
@@ -96,14 +97,15 @@ const { chromium } = require('playwright');
         });
         assert.equal(checks.find(item => item.capturePurpose === 'water-texture').provisionalLabel, caption);
         assert.ok(await shutter.isEnabled() && await listening.isVisible());
-        assert.ok(await action.isHidden() && await texture.isHidden());
+        assert.ok(await action.isHidden());
+        assert.equal(await texture.count(), 0);
         await mic.tap();
         await start.tap();
         const vanity = 'There is a vanity with drawers.';
         await say(vanity);
         // No photo mentions a vanity. This reminder must come from live narration.
-        await page.locator('#fieldFollowups button').filter({ hasText: /hinge/i }).waitFor();
-        assert.ok(await listening.isVisible());
+        await page.locator('#cameraFollowup').filter({ hasText: /hinge/i }).waitFor();
+        assert.ok(await listening.isVisible() && await page.locator('.capture-details').isHidden());
         await mic.tap();
         await start.waitFor();
         await page.locator('#closeCamera').tap();

@@ -86,7 +86,8 @@ const { chromium } = require('playwright');
             assert.ok(await page.locator('#sectionPrompt').isHidden());
             await page.waitForFunction(id => Object.values(InspectionStore.get().photos).every(photo =>
                 photo.fieldCaptureShot === id && (photo.guidedLabel || photo.label) === 'Bathroom · Toilet'), roomId);
-            await page.locator('#fieldFollowups button').filter({ hasText: /wall texture/i }).waitFor();
+            await page.locator('#cameraFollowup').filter({ hasText: /texture/i }).waitFor();
+            assert.ok(await page.locator('.capture-details').isHidden());
             assert.ok(await listening.isVisible() && await shutter.isVisible());
 
             if (loss === 'water') {

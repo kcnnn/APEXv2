@@ -168,6 +168,9 @@ function renderCamera() {
     if (!retake) ui.retakeReference.removeAttribute('src');
     ui.reviewButton.textContent = retake ? 'Cancel retake' : 'Review';
     ui.captureDock.toggleAttribute('data-live', !!stream);
+    // The live transcript moves into the dock. Keep the rest of the page
+    // out of layout and keyboard navigation until the camera closes.
+    ui.captureDetails.hidden = opening || !!stream || !!retake;
     ui.cameraPanel.hidden = !stream;
     ui.shutterActions.hidden = !stream;
     ui.openCamera.hidden = !!stream;
@@ -294,7 +297,7 @@ function changeCaptureSection(item, proceed = () => changeCaptureSection(item)) 
         if (current.pendingLocation) {
             nextSectionAction = proceed;
             render();
-            revealCamera();
+            if (!stream) ui.capture.scrollIntoView({ block: 'start' });
             return false;
         }
     }
@@ -642,9 +645,6 @@ function showCameraPrompt(tasks, photos, record) {
     if (ui.cameraFollowup.textContent !== message) ui.cameraFollowup.textContent = message;
     ui.cameraFollowup.disabled = opening || savingSingle;
     ui.cameraFollowup.onclick = next ? () => selectShot(next.item, undefined, next) : null;
-    ui.cameraPrompts.hidden = !tasks.length;
-    ui.cameraPrompts.textContent = String(tasks.length);
-    ui.cameraPrompts.setAttribute('aria-label', 'Show all prompts (' + tasks.length + ')');
 }
 
 function renderFieldEvidence() {
@@ -1262,7 +1262,7 @@ async function selectShot(item, original, followup) {
         if (!changeCaptureSection(item, () => selectShot(item, original, followup))) return;
     }
     retake = original;
-    activeFollowup = followup && { ...followup, keepOpen: !!stream || item.room || item.waterRoom };
+    activeFollowup = followup;
     if (!original && session.active !== item.id) {
         lastFieldNoteId = undefined;
         if (editingFieldNoteId && !clarifyingLocation) {
@@ -1277,10 +1277,7 @@ async function selectShot(item, original, followup) {
     ui.captureStatus.textContent = '';
     ui.deviceCamera.hidden = true;
     render();
-    if (stream?.getVideoTracks().some(track => track.readyState === 'live')) {
-        revealCamera();
-        return;
-    }
+    if (stream?.getVideoTracks().some(track => track.readyState === 'live')) return;
     if (preferDeviceCamera || !navigator.mediaDevices?.getUserMedia) {
         openPicker(ui.nativePhoto);
         return;
@@ -1290,7 +1287,7 @@ async function selectShot(item, original, followup) {
     try {
         // The saved photo comes from this stream. Prefer enough detail for a tape scale or meter display.
         const videoConstraints = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
-        const dictate = (!followup || item.waterRoom || item.room) && !original;
+        const dictate = !original;
         // On WebKit, acquire both tracks together. The recorder owns only the
         // microphone, so Stop voice note leaves the live preview and shutter alone.
         // Finishing the previous room can take longer than opening this one.
@@ -1317,7 +1314,6 @@ async function selectShot(item, original, followup) {
         if (session.loss === 'water') waterCaptureGroup = crypto.randomUUID();
         ui.preview.srcObject = stream;
         renderCamera();
-        revealCamera();
     } catch {
         queuedCameraStart = undefined;
         if (cameraVoiceActive) stopVoice();
@@ -1330,12 +1326,6 @@ async function selectShot(item, original, followup) {
         render();
         resumeSectionSwitch();
     }
-}
-
-function revealCamera() {
-    // The viewfinder can be pinned while the section notes are scrolled up.
-    // Scroll the section itself to show the entire frame after choosing a shot.
-    ui.capture.scrollIntoView({ block: 'start' });
 }
 
 // Retaking a photo is temporary. It never changes the adjuster's current room.
@@ -1431,9 +1421,9 @@ async function savePhoto(file, target, canvas, shot) {
         if (canvas) canvas.width = canvas.height = 0;
         render();
         if (!await write) throw new Error('Photo not saved. Check device storage and retake the photo.');
-        if (original || (task && !task.keepOpen)) stopCamera();
         if (task) activeFollowup = undefined;
         if (original) {
+            stopCamera();
             reviewShown = true;
             retake = undefined;
             window.scrollTo(0, 0);
@@ -2163,7 +2153,7 @@ async function recordOfflineVoice(target, batch, camera = false, microphoneReque
         setVoiceState(ui.voice, 'idle');
         ui.voiceStatus.textContent = error.name === 'NotAllowedError'
             ? 'Microphone blocked. Allow access in site settings and retry.'
-            : 'Could not record audio. You can enter a note below.';
+            : 'Could not record audio. Tap the mic to retry.';
         showVoiceFallback();
     }
 }
@@ -2910,10 +2900,6 @@ ui.shutter.onclick = () => {
     }
 };
 ui.openCamera.onclick = () => selectShot(retake ? captureTarget() : activeItem(), retake, activeFollowup);
-ui.cameraPrompts.onclick = () => {
-    ui.fieldFollowupsTitle.focus({ preventScroll: true });
-    ui.fieldFollowups.scrollIntoView({ block: 'start' });
-};
 ui.closeCamera.onclick = () => {
     nextSectionAction = undefined;
     if (retake) return showReview();
