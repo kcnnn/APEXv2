@@ -141,14 +141,6 @@ p:empty { display: none; }
 #photoCheckStatus span:not(:empty) { display: block; font-size: .9rem; margin-bottom: .25rem; }
 #photoCheckStatus a:not([hidden]) { display: inline-block; min-height: 44px; align-content: center; }
 
-/* A Risk shot has one primary action at a time. */
-#capture[data-risk] :is(#voice, #voiceStatus, .note-entry, #fieldNotes, #fieldFollowups, #subjects, #closeCamera, #reviewButton) {
-    display: none;
-}
-#capture[data-risk] .capture-dock:not([data-camera-fallback]) .capture-controls { display: none; }
-#capture[data-risk] .shutter-actions:not([hidden]) { grid-template-columns: 1fr; }
-main:has(#capture[data-risk]:not([hidden])) #settings { display: none; }
-
 #measureDownspout { margin: .45rem 0; }
 #measuredDownspout { margin: .45rem 0; color: #4d5155; font-size: .9rem; }
 

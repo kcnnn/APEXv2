@@ -64,8 +64,6 @@ const { chromium } = require('playwright');
         await page.getByLabel('Opening note', { exact: true }).fill('Water loss from a leaking supply line under the hall bathroom sink.');
         await page.getByRole('button', { name: 'Use this note' }).click();
         await page.getByRole('button', { name: 'Open camera' }).click();
-        await page.getByRole('button', { name: 'Take Risk photo' }).click();
-        await page.getByRole('button', { name: 'Open camera' }).click();
         await page.getByText('Listening…', { exact: true }).waitFor();
         await page.evaluate(() => window.narrate('This is the hall bathroom overview.'));
         await page.getByRole('button', { name: 'Take photo', exact: true }).click();

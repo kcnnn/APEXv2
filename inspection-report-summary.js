@@ -1,5 +1,4 @@
 import { gableAssumption } from './inspection-roof-form.js';
-import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto } from './inspection-risk-photo.js?v=3';
 
 const summaryPanel = document.getElementById('reviewObservationSummary');
 const summaryBody = document.getElementById('reviewSummaryBody');
@@ -103,14 +102,6 @@ function refreshReportSummary() {
     const roofForm = document.getElementById('reportRoofForm');
     roofForm.textContent = gableAssumption(record);
     roofForm.hidden = !roofForm.textContent;
-    const riskStatus = document.getElementById('reportRiskStatus');
-    const activeRisk = currentRiskPhoto(record)?.[1];
-    const check = activeRisk && riskPhotoReview(record, activeRisk);
-    const riskIssue = activeRisk?.qualityWarning || check?.issue;
-    riskStatus.textContent = riskIssue ? `Risk photo needs a retake. ${riskIssue}`
-        : activeRisk && (!check || check.failed) ? (isAPIKeyConfigured()
-            ? 'Risk photo quality check pending.' : 'Configure OpenAI to check the saved Risk photo.') : '';
-    riskStatus.hidden = !riskStatus.textContent;
     const entries = reportObservations(record);
     const signature = JSON.stringify([record.id, entries]);
     if (activeSummary?.signature === signature) return activeSummary.promise;
@@ -151,9 +142,3 @@ window.addEventListener('inspection-record-changed', refreshReportSummary);
 window.addEventListener('storage', refreshReportSummary);
 summaryPanel.hidden = false;
 void refreshReportSummary();
-
-function resumeRiskReview() {
-    void checkRiskPhoto(InspectionStore.get().id);
-}
-window.addEventListener('online', resumeRiskReview);
-resumeRiskReview();

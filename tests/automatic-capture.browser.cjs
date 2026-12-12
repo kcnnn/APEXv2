@@ -55,9 +55,6 @@ const { chromium } = require('playwright');
             InspectionStore.note('fieldCapture', { loss: 'hail', active: 'rear', taps: 0 });
         });
         await page.reload();
-        await page.getByRole('button', { name: 'Open camera' }).click();
-        await page.getByRole('button', { name: 'Take Risk photo', exact: true }).click();
-        await page.locator('#progressText').getByText('1 photo captured').waitFor();
         const locationMenu = page.locator('#photoLocations');
         assert.equal(await locationMenu.evaluate(menu => menu.open), false);
         await page.evaluate(() => localStorage.setItem('chatgpt_api_key', 'sk-test'));
@@ -71,7 +68,7 @@ const { chromium } = require('playwright');
         await page.evaluate(() => window.deliverDictation('Front elevation'));
         assert.equal(await noteField.inputValue(), 'Front elevation');
         await shutter.click();
-        await page.locator('#progressText').getByText('2 photos captured').waitFor();
+        await page.locator('#progressText').getByText('1 photo captured').waitFor();
         await page.evaluate(() => {
             window.deliverDictation('Front elevation. This is the overview.', true);
             window.endRecognition();
@@ -80,12 +77,12 @@ const { chromium } = require('playwright');
         await new Promise(resolve => setTimeout(resolve, 200));
         await page.evaluate(() => window.deliverDictation('Here is the front door. The door has mechanical damage.', true));
         await shutter.click();
-        await page.locator('#progressText').getByText('3 photos captured').waitFor();
+        await page.locator('#progressText').getByText('2 photos captured').waitFor();
         assert.match(await noteField.inputValue(), /overview.*front door/);
         await page.getByRole('button', { name: 'Close camera' }).click();
         await page.getByText('Voice note saved.', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Start voice note' }).waitFor();
-        const [overview, door] = await page.evaluate(() => Object.values(InspectionStore.get().photos).slice(1).map(photo => ({
+        const [overview, door] = await page.evaluate(() => Object.values(InspectionStore.get().photos).map(photo => ({
             label: photo.label, transcript: InspectionStore.get().observations[photo.fieldCaptureNoteId]?.details
         })));
         assert.deepEqual(overview, { label: 'Front elevation · Overview', transcript: 'Front elevation. This is the overview.' });
@@ -102,7 +99,7 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Stop voice note' }).click();
         await page.getByText(/Where were these photos taken/).waitFor({ state: 'hidden' });
         const labels = await page.evaluate(() => Object.values(InspectionStore.get().photos).map(photo => photo.label));
-        assert.deepEqual(labels, ['Risk', 'Front elevation · Overview', 'Front elevation · Door', 'Rear elevation']);
+        assert.deepEqual(labels, ['Front elevation · Overview', 'Front elevation · Door', 'Rear elevation']);
         assert.equal(await locationMenu.evaluate(menu => menu.open), false);
         let offlineSegments;
         await page.route('https://api.openai.com/v1/audio/transcriptions', route => {
@@ -122,9 +119,9 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Open camera' }).click();
         await page.getByText('Recording on this device…').waitFor();
         await shutter.click();
-        await page.locator('#progressText').getByText('5 photos captured').waitFor();
+        await page.locator('#progressText').getByText('4 photos captured').waitFor();
         await shutter.click();
-        await page.locator('#progressText').getByText('6 photos captured').waitFor();
+        await page.locator('#progressText').getByText('5 photos captured').waitFor();
         await page.getByRole('button', { name: 'Close camera' }).click();
         await page.getByText('Voice recording saved on this device.').waitFor();
         const offlineShots = await page.evaluate(() => Object.values(InspectionStore.get().observations)

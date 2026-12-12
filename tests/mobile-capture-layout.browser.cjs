@@ -22,8 +22,6 @@ const { chromium } = require('playwright');
         await page.getByLabel('Opening note', { exact: true }).fill('I am here to inspect a hail loss.');
         await page.getByRole('button', { name: 'Use this note' }).tap();
         await page.getByRole('button', { name: 'Open camera' }).tap();
-        await page.getByRole('button', { name: 'Take Risk photo', exact: true }).tap();
-        await page.getByRole('button', { name: 'Open camera' }).tap();
         const shutter = page.getByRole('button', { name: 'Take photo' });
         await page.waitForFunction(() => !document.querySelector('#shutter').disabled);
         await page.evaluate(() => { window.originalStream = document.querySelector('video').srcObject; });
@@ -60,7 +58,7 @@ const { chromium } = require('playwright');
         await page.getByText('Note saved on this device.', { exact: true }).waitFor();
         assert.equal(await page.evaluate(() => document.querySelector('video').srcObject === window.originalStream), true);
         await shutter.tap();
-        await page.locator('#progressText').getByText('2 photos captured').waitFor();
+        await page.locator('#progressText').getByText('1 photo captured').waitFor();
         console.log('Portrait and landscape camera controls, focus retention, and text entry passed.');
     } finally {
         await browser.close();

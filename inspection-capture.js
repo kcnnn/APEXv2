@@ -3,7 +3,7 @@ import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages 
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
 import { mechanicalDamageFromNotes, dictatedDent } from './inspection-damage-notes.js';
-import { currentRiskPhoto, riskPhotoReview, checkRiskPhoto, photoReviewImage } from './inspection-risk-photo.js?v=4';
+import { photoReviewImage } from './inspection-risk-photo.js?v=4';
 
 const store = window.InspectionStore;
 const initial = store.get();
@@ -28,7 +28,7 @@ const risk = { id: 'risk', label: 'Risk', section: 'Miscellaneous' };
 const automatic = { id: 'auto', label: 'Unlocated photo', section: 'Miscellaneous' };
 const lossDetail = { id: 'loss-detail', label: 'Loss detail', section: 'Miscellaneous' };
 const hailGroups = [
-    ['Elevations', [risk, ...elevations]],
+    ['Elevations', elevations],
     ['Roof', [roof, ...hailSlopes]],
     ['Interior / Other', [interior, lossDetail]]
 ];
@@ -74,10 +74,11 @@ const locatesWaterRoom = item => item === automatic && session.loss === 'water';
 const recognizableWaterRooms = waterRooms.filter(room => room.id === 'water-bathroom' || !room.id.endsWith('-bathroom'));
 
 const items = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
-    : session.loss === 'water' ? [risk, ...waterRooms, interior, lossDetail, ...subjectsByLoss.water]
-    : [...new Set([risk, lossDetail, ...(subjectsByLoss[session.loss] || []), ...hailSubjects])];
+    : session.loss === 'water' ? [...waterRooms, interior, lossDetail, ...subjectsByLoss.water]
+    : [...new Set([lossDetail, ...(subjectsByLoss[session.loss] || []), ...hailSubjects])];
 function subjectFor(id) {
     if (id === automatic.id) return automatic;
+    if (id === risk.id) return risk;
     return items().find(item => item.id === id) ||
         [...slopes, softMetals, collateral, testSquare, ceilings].find(item => item.id === id) || lossDetail;
 }
@@ -93,11 +94,7 @@ const persist = () => {
     store.note('fieldCapture', session);
 };
 function renderCamera() {
-    const riskMode = activeItem() === risk;
-    ui.capture.toggleAttribute('data-risk', riskMode);
     ui.captureDock.toggleAttribute('data-live', !!stream);
-    ui.captureDock.toggleAttribute('data-camera-fallback', !ui.deviceCamera.hidden);
-    ui.shutter.textContent = riskMode ? 'Take Risk photo' : 'Take photo';
     ui.cameraPanel.hidden = !stream;
     ui.shutterActions.hidden = !stream;
     ui.openCamera.hidden = !!stream;
@@ -114,7 +111,7 @@ function render() {
     const photos = savedPhotos();
     const counts = new Map();
     for (const photo of photos) {
-        counts.set(photo.fieldCaptureShot, photo.fieldCaptureShot === risk.id ? 1 : (counts.get(photo.fieldCaptureShot) || 0) + 1);
+        counts.set(photo.fieldCaptureShot, (counts.get(photo.fieldCaptureShot) || 0) + 1);
     }
     const progress = photos.length + (photos.length === 1 ? ' photo captured' : ' photos captured');
     ui.setup.hidden = !!session.loss;
@@ -122,7 +119,6 @@ function render() {
     ui.review.hidden = !reviewShown;
     ui.progressText.textContent = progress;
     ui.automaticLocation.hidden = activeItem() === automatic;
-    ui.photoLocations.hidden = activeItem() === risk;
     ui.settings.hidden = reviewShown;
     renderVoiceSetup();
     renderCamera();
@@ -281,7 +277,7 @@ function renderFieldEvidence() {
         }));
     };
     renderPhotoCheckStatus(record, photos, evidenceItem);
-    const tasks = evidenceItem === risk || evidenceItem === automatic ? [] : fieldFollowups(evidenceItem, record, photos).filter(task =>
+    const tasks = evidenceItem === automatic ? [] : fieldFollowups(evidenceItem, record, photos).filter(task =>
         !(stream && activeFollowup?.text === task.text));
     renderTasks(ui.fieldFollowups, tasks);
     const downspout = evidenceItem.elevationKey ? elevationDownspoutEvidence(evidenceItem, record, photos) : null;
@@ -295,7 +291,7 @@ function renderFieldEvidence() {
     ui.photoLocationPrompt.hidden = !needsLocation || item !== automatic;
     ui.reviewLocationPrompt.hidden = !unlocated.length;
     if (reviewShown) {
-        renderTasks(ui.reviewFollowups, items().filter(item => item !== risk)
+        renderTasks(ui.reviewFollowups, items()
             .flatMap(subject => fieldFollowups(subject, record, photos)));
         renderReviewNotes();
         updateReviewAttention();
@@ -327,7 +323,6 @@ function needsRoomConfirmation(photo, record) {
 
 function renderExceptions(photos) {
     const record = store.get();
-    const latestRiskId = currentRiskPhoto(record)?.[0];
     const checks = record.notes;
     const exceptions = [];
     const retaken = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
@@ -337,8 +332,8 @@ function renderExceptions(photos) {
         const subject = photo.fieldCaptureShot;
         const number = (counts.get(subject) || 0) + 1;
         counts.set(subject, number);
-        if (subject === risk.id ? photo.id !== latestRiskId : retaken.has(photo.id)) continue;
-        const check = subject === risk.id ? riskPhotoReview(record, photo) : checks['fieldPhotoReview:' + photo.revision];
+        if (subject === risk.id || retaken.has(photo.id)) continue;
+        const check = checks['fieldPhotoReview:' + photo.revision];
         const label = photo.guidedLabel || photo.label;
         const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (check?.subjectId === subject ? check.issue : '');
         if ((subject !== automatic.id || locatesWaterRoom(automatic)) &&
@@ -353,7 +348,7 @@ function renderExceptions(photos) {
         const detail = document.createElement('small');
         const item = subjectFor(photo.fieldCaptureShot);
         button.type = 'button';
-        button.textContent = (photo.guidedLabel || photo.label || item.label) + (item === risk ? '' : ' · Photo ' + number);
+        button.textContent = (photo.guidedLabel || photo.label || item.label) + ' · Photo ' + number;
         detail.textContent = issue;
         button.append(detail);
         button.onclick = () => selectShot(item, photo.id);
@@ -572,7 +567,7 @@ async function selectShot(item, photoId, followup) {
     render();
     try {
         const cameraRequest = navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
-        if (item !== risk && (!followup || item.waterRoom) && !photoId) startCameraDictation(item);
+        if ((!followup || item.waterRoom) && !photoId) startCameraDictation(item);
         stream = await cameraRequest;
         ui.preview.srcObject = stream;
         renderCamera();
@@ -606,7 +601,7 @@ async function savePhoto(file, target, canvas, shot) {
     render();
     const returnToReview = !!retakeId;
     const task = activeFollowup;
-    const replaces = retakeId || (target === risk ? currentRiskPhoto(store.get())?.[0] : undefined);
+    const replaces = retakeId;
     try {
         const batch = shot?.batch || (target === automatic ? ensurePhotoBatch() : undefined);
         const prepared = await preparePhoto(file);
@@ -638,17 +633,11 @@ async function savePhoto(file, target, canvas, shot) {
         });
         if (!saved) throw new Error('Photo could not be saved. Try again.');
         ui.captureStatus.textContent = '';
-        if (target === risk || returnToReview || (task && !target.waterRoom)) stopCamera();
+        if (returnToReview || (task && !target.waterRoom)) stopCamera();
         if (task && target.waterRoom) activeFollowup = undefined;
         if (shot) shot.saved = true;
         if (returnToReview) reviewShown = true;
         retakeId = undefined;
-        if (target === risk) {
-            session.active = automatic.id;
-            lastFieldNoteId = undefined;
-            ui.deviceCamera.hidden = true;
-            persist();
-        }
         void checkSavedPhotos();
     } catch (error) {
         ui.captureStatus.textContent = error.message;
@@ -873,17 +862,16 @@ async function checkSavedPhotos(retry = false) {
                     currentPhoto.fieldCaptureNoteId !== photo.fieldCaptureNoteId) continue;
                 const item = subjectFor(photo.fieldCaptureShot);
                 if (item === automatic && !locatesWaterRoom(item)) continue;
-                if (item === risk ? currentRiskPhoto(record)?.[0] !== photo.id : retaken.has(photo.id)) continue;
+                if (item === risk || retaken.has(photo.id)) continue;
                 const context = photoContext(record, photo, item);
-                const prior = item === risk ? riskPhotoReview(record, photo) : record.notes['fieldPhotoReview:' + photo.revision];
-                const currentCheck = item === risk ? prior : prior?.version === photoCheckVersion(item) &&
+                const prior = record.notes['fieldPhotoReview:' + photo.revision];
+                const currentCheck = prior?.version === photoCheckVersion(item) &&
                     prior.subjectId === photo.fieldCaptureShot && prior.context === context ? prior : undefined;
                 if (currentCheck && (!currentCheck.failed || !retryFailed)) continue;
                 aiJobs.add(photo.revision);
                 try {
                     if (reviewShown) renderExceptions(savedPhotos());
-                    if (item === risk) await checkRiskPhoto(record.id);
-                    else await checkPhoto(item, photo, context);
+                    await checkPhoto(item, photo, context);
                 } finally {
                     aiJobs.delete(photo.revision);
                 }
@@ -915,7 +903,7 @@ let transcribing = false;
 let transcriptionRequested = false;
 function renderVoiceSetup() {
     const pending = Object.values(store.get().observations).some(note => note.audioPending);
-    ui.voiceSetup.hidden = activeItem() === risk || !pending || window.isAPIKeyConfigured();
+    ui.voiceSetup.hidden = !pending || window.isAPIKeyConfigured();
     ui.voiceSetup.href = 'api-setup.html?return=inspection-capture.html';
     ui.voiceSetup.textContent = 'Set up OpenAI to transcribe';
 }
@@ -1019,7 +1007,7 @@ async function recordOfflineVoice(target, batch, camera = false) {
             }
             try {
                 const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0].type });
-                const location = camera && !job.cameraShots.length && activeItem() !== risk ? activeItem() : target;
+                const location = camera && !job.cameraShots.length ? activeItem() : target;
                 await store.saveFieldRecording(recordId, {
                     section: location.section, location: location.label, elevationKey: location.elevationKey,
                     fieldCaptureShot: location.id, fieldCaptureBatch: batch, details: '', dictated: true,
@@ -1173,7 +1161,7 @@ function finishCameraDictation() {
     const captured = shots.filter(shot => shot.saved);
     if (!segments.length || store.get().id !== recordId) return;
     try {
-        const selected = session.loss === 'water' || activeItem() === risk ? target : activeItem();
+        const selected = session.loss === 'water' ? target : activeItem();
         saveCameraNarration(captured, segments, session.loss === 'water' ? cameraNoteRoom(selected) : selected);
         if (session.loss === 'water' && stream) {
             ui.voiceText.value = waterRoomTranscript(cameraNoteRoom(selected));
@@ -1250,7 +1238,7 @@ function saveOpeningNote(transcript, dictated = true) {
     }
     session.locationWorkflow = 'automatic';
     delete session.openingDraft;
-    session.active = risk.id;
+    session.active = automatic.id;
     persist();
     render();
     ui.openCamera.focus({ preventScroll: true });
@@ -1590,7 +1578,7 @@ ui.shutter.onclick = () => {
     const liveShots = cameraDictation && !cameraDictation.ended ? cameraDictation.shots : undefined;
     const recordedShots = recording?.startedAt && !recording.stopped ? recording.cameraShots : undefined;
     const shots = liveShots || recordedShots;
-    const shot = shots && (!activeFollowup || target.waterRoom) && !retakeId && target !== risk
+    const shot = shots && (!activeFollowup || target.waterRoom) && !retakeId
         ? { batch: crypto.randomUUID(), at: performance.now() - (recordedShots ? recording.startedAt : 0), target }
         : undefined;
     if (shot) shots.push(shot);
@@ -1664,14 +1652,10 @@ window.addEventListener('pagehide', () => {
 });
 
 // Keep historical labels, but resume older inspections in automatic capture.
-if (session.loss && session.locationWorkflow !== 'automatic') {
+if (session.loss && (session.locationWorkflow !== 'automatic' || !session.active || session.active === risk.id)) {
     session.locationWorkflow = 'automatic';
-    session.active = currentRiskPhoto(initial) || savedPhotos().length ? automatic.id : risk.id;
-    persist();
-} else if (session.loss && session.active === risk.id && currentRiskPhoto(initial)) {
     session.active = automatic.id;
-} else if (session.loss && (!session.active || session.active === lossDetail.id) && !savedPhotos().length) {
-    session.active = risk.id;
+    persist();
 }
 window.addEventListener('online', () => {
     render();
