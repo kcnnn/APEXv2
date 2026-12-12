@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
     <link rel="stylesheet" href="apex-ui.css">
-    <link rel="stylesheet" href="inspection-capture.css?v=25">
+    <link rel="stylesheet" href="inspection-capture.css?v=26">
 </head>
 <body>
     <main>
@@ -158,10 +158,10 @@
         </details>
         <dialog id="newSectionDialog" aria-labelledby="newSectionTitle">
             <h2 id="newSectionTitle">New section</h2>
-            <ul id="newSectionChoices" aria-label="Available sections"></ul>
+            <div id="newSectionChoices"></div>
             <form id="newSectionForm" hidden>
                 <label for="newSectionName">Section name</label>
-                <input id="newSectionName" maxlength="80" autocomplete="off" enterkeyhint="done" required>
+                <input id="newSectionName" placeholder="Office, back porch, detached garage…" maxlength="80" autocomplete="off" enterkeyhint="done" required>
                 <button class="primary" type="submit">Start section</button>
             </form>
             <p id="sectionStatus" role="status"></p>
@@ -203,6 +203,6 @@
     </main>
     <script src="inspection-store.js?v=18"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=49"></script>
+    <script type="module" src="inspection-capture.js?v=50"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

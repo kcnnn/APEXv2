@@ -203,7 +203,7 @@ function groupCaptureAreas(record, root, photoCards, noteCards) {
             const heading = document.createElement('h3');
             const [location, detail] = label.split(' · ');
             if (named.has(shot)) heading.textContent = named.get(shot);
-            else if (shot.startsWith('water-')) heading.textContent = InspectionStore.captureRoomLabel(shot.slice(6).replaceAll('-', ' '));
+            else if (/^(water|room)-/.test(shot)) heading.textContent = InspectionStore.captureRoomLabel(shot.replace(/^(water|room)-/, '').replaceAll('-', ' '));
             else if (location === 'Roof' && / slope$/i.test(detail)) heading.textContent = location + ' · ' + detail;
             else heading.textContent = location;
             const photos = document.createElement('div');

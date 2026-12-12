@@ -509,8 +509,12 @@ dialog .capture-heading button, #newSectionChoices button, #newSectionDialog .se
 #reviewPhotoLocation { margin-top: .55rem; }
 .detail-row button { flex: none; }
 #newSectionDialog { width: min(calc(100% - 1.5rem), 25rem); }
+#newSectionDialog[open] { display: flex; flex-direction: column; }
 #newSectionTitle { margin: .3rem 0 1rem; }
-#newSectionChoices { max-height: min(43svh, 19rem); overflow-y: auto; overscroll-behavior: contain; margin: 0 0 .8rem; }
+#newSectionChoices { max-height: min(55dvh, 26rem); overflow-y: auto; overscroll-behavior: contain; margin-bottom: .8rem; }
+#newSectionChoices h3 { font-size: .92rem; color: var(--quiet); margin: .35rem 0 .55rem; }
+#newSectionChoices ul { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 1rem; }
+#newSectionChoices button { height: 100%; padding: .6rem .7rem; font-size: .94rem; overflow-wrap: anywhere; }
 #newSectionForm { margin-bottom: .8rem; }
 #newSectionDialog .section-controls { border-top: 1px solid var(--line); padding-top: .8rem; }
 #newSectionDialog #customSection { color: var(--active); background: transparent; }

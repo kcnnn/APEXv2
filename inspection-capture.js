@@ -29,18 +29,12 @@ const testSquare = { id: 'test-square', label: 'Hail test square', section: 'Hai
 const risk = { id: 'risk', label: 'Risk', section: 'Miscellaneous' };
 const automatic = { id: 'auto', label: 'Unlocated photo', section: 'Miscellaneous' };
 const lossDetail = { id: 'loss-detail', label: 'Loss detail', section: 'Miscellaneous' };
-const hailGroups = [
-    ['Elevations', elevations],
-    ['Roof', [roof, ...hailSlopes]],
-    ['Interior / Other', [interior, lossDetail]]
+// These were previously selectable shot types. Resolve their saved IDs without
+// offering them as places to start a new section.
+const legacySubjects = [interior, softMetals, collateral, ceilings, testSquare, lossDetail,
+    { id: 'wind-detail', label: 'Wind damage close-up', section: 'Shingles' },
+    { id: 'interior-detail', label: 'Interior damage close-up', section: 'Miscellaneous' }
 ];
-const hailSubjects = hailGroups.flatMap(([, items]) => items);
-const subjectsByLoss = {
-    hail: hailSubjects,
-    wind: [...elevations, ...slopes, { id: 'wind-detail', label: 'Wind damage close-up', section: 'Shingles' }, collateral, ceilings],
-    water: [ceilings, { id: 'interior-detail', label: 'Interior damage close-up', section: 'Miscellaneous' }, ...elevations],
-    other: [...elevations, collateral, ceilings]
-};
 
 const lossNames = { hail: 'Hail', wind: 'Wind', water: 'Water', other: 'Other' };
 const session = { ...(initial.notes.fieldCapture || { loss: '', active: '' }) };
@@ -48,7 +42,7 @@ delete session.taps;
 delete session.aiVoice;
 const aiJobs = new Set();
 const reviewRequested = new URLSearchParams(location.search).has('review');
-let reviewShown = reviewRequested && !!subjectsByLoss[session.loss];
+let reviewShown = reviewRequested && Object.hasOwn(lossNames, session.loss);
 if (reviewRequested && !reviewShown) location.replace('inspection-review.html');
 let stream;
 let cameraDictation;
@@ -79,20 +73,39 @@ let clarifyingLocation = false;
 let activeLocationGroup;
 const photoCheckVersion = item => item.waterRoom ? 17 : locatesWaterRoom(item) ? 18 : item.elevationKey ? 7 : 5;
 const locatesWaterRoom = item => item === automatic && session.loss === 'water';
-const waterRooms = builtInWaterRooms.map(room => ({ ...room, label: store.captureRoomLabel(room.label) }));
+const waterRooms = builtInWaterRooms.map(room => ({ ...room, room: true, label: store.captureRoomLabel(room.label) }))
+    .sort((a, b) => Number(a.label.includes(' · ')) - Number(b.label.includes(' · ')));
+const interiorRooms = waterRooms.map(room => ({ ...room, id: room.id.replace('water-', 'room-'), waterRoom: false }));
 const recognizableWaterRooms = waterRooms.filter(room => room.id === 'water-bathroom' || !room.id.endsWith('-bathroom'));
 
-const standardItems = () => !session.loss ? [] : session.loss === 'hail' ? hailSubjects
-    : session.loss === 'water' ? [...waterRooms, interior, lossDetail, ...subjectsByLoss.water]
-    : [...new Set([lossDetail, ...(subjectsByLoss[session.loss] || []), ...hailSubjects])];
-const items = () => [...standardItems(), ...(session.namedSections || [])];
-function spokenWaterRooms(text) {
+// Each picker uses the same places. Reuse existing custom room IDs when a
+// previous inspection already has a section with a now-standard room name.
+function roomChoices() {
+    const rooms = session.loss === 'water' ? waterRooms : interiorRooms;
+    return rooms.map(room => session.namedSections?.find(item =>
+        item.label.toLowerCase() === room.label.toLowerCase()) || room);
+}
+
+function locationGroups() {
+    if (!session.loss) return [];
+    const rooms = roomChoices();
+    const outside = [['Elevations', elevations], ['Roof', [roof, ...hailSlopes, ...(session.loss === 'wind' ? slopes : [])]]];
+    const inside = ['Rooms', rooms];
+    const groups = ['water', 'other'].includes(session.loss) ? [inside, ...outside] : [...outside, inside];
+    const custom = session.namedSections?.filter(item => !rooms.includes(item));
+    if (custom?.length) groups.push(['Other areas', custom]);
+    return groups;
+}
+const items = () => locationGroups().flatMap(([, group]) => group);
+
+function spokenRooms(text) {
     const rooms = new Map();
     for (const name of spokenWaterRoomNames(text)) {
         const label = store.captureRoomLabel(name);
         const key = label.toLowerCase();
-        rooms.set(key, [...waterRooms, ...(session.namedSections || [])]
-            .find(room => room.waterRoom && room.label.toLowerCase() === key) || { label, section: 'Miscellaneous', waterRoom: true });
+        rooms.set(key, [...roomChoices(), ...(session.namedSections || [])]
+            .find(room => room.label.toLowerCase() === key) ||
+            { label, section: 'Miscellaneous', room: true, waterRoom: session.loss === 'water' });
     }
     // Dictation often follows a named room with a generic reference to the same room type.
     for (const key of rooms.keys()) {
@@ -114,10 +127,11 @@ function rememberCaptureSection(item) {
 function subjectFor(id) {
     if (id === automatic.id) return automatic;
     if (id === risk.id) return risk;
-    return items().find(item => item.id === id) ||
-        [...slopes, softMetals, collateral, testSquare, ceilings].find(item => item.id === id) || lossDetail;
+    return session.namedSections?.find(item => item.id === id) || standardLocations.get(id) || lossDetail;
 }
-const photoLabel = item => hailSlopes.includes(item) || (session.loss === 'hail' && slopes.includes(item))
+const standardLocations = new Map([...elevations, roof, ...hailSlopes, ...slopes, ...waterRooms, ...interiorRooms,
+    ...legacySubjects].map(item => [item.id, item]));
+const photoLabel = item => item.section === 'Roof overview' && item.id !== roof.id
     ? 'Roof · ' + item.label : item.label;
 
 const activeItem = () => subjectFor(session.active);
@@ -175,12 +189,11 @@ function render() {
     if (ui.subjects.dataset.loss !== session.loss) {
         ui.subjects.dataset.loss = session.loss;
         activeLocationGroup = undefined;
-        const groups = session.loss === 'hail' ? [...hailGroups, ...(session.namedSections?.length ? [['Custom sections', session.namedSections]] : [])] : [[session.loss === 'water' ? 'Rooms and photo labels' : 'Photo labels', items()]];
-        ui.subjects.replaceChildren(...groups.map(([heading, group]) => {
+        ui.subjects.replaceChildren(...locationGroups().map(([heading, group]) => {
             const section = document.createElement('details');
             section.setAttribute('name', 'capture-locations');
             const title = document.createElement('summary');
-            title.textContent = heading;
+            title.textContent = session.loss === 'hail' && heading === 'Rooms' ? 'Interior / Other' : heading;
             title.addEventListener('click', () => {
                 if (!section.open) {
                     for (const expanded of ui.subjects.querySelectorAll('details[open]')) expanded.open = false;
@@ -318,9 +331,9 @@ function fieldFollowups(item, record, photos) {
     });
     if (item.waterRoom) {
         const opening = record.observations['field-capture-opening']?.details || '';
-        const openingRooms = spokenWaterRooms(opening);
+        const openingRooms = spokenRooms(opening);
         const cause = openingRooms.length === 1 && openingRooms[0].id === item.id ? opening : '';
-        return waterFollowups(item, usable, sectionTranscript(item), cause, record);
+        return waterFollowups(item, usable, sectionTranscript(item, record), cause, record);
     }
     const tasks = damageTargets(context).filter(target =>
         !checks.some(check => check.documentedDamage?.includes(target)) && !awaitingReview('damage', target)
@@ -848,9 +861,10 @@ ui.reviewLocationPrompt.onclick = () => {
 };
 
 function renderReviewNotes() {
-    const entries = Object.values(store.get().observations);
+    const record = store.get();
+    const entries = Object.values(record.observations);
     const grouped = new Set();
-    const isGrouped = item => item.waterRoom || session.sectionOrder?.includes(item.id);
+    const isGrouped = item => item !== automatic && item !== risk && !legacySubjects.includes(item);
     const notes = entries.filter(note => {
         const room = subjectFor(note.fieldCaptureShot);
         if (note.audioPending || note.audioNeedsReview) return true;
@@ -862,17 +876,17 @@ function renderReviewNotes() {
     });
     ui.reviewNotes.hidden = !notes.length;
     ui.reviewNoteList.replaceChildren(...notes.map(note => {
+        const place = subjectFor(note.fieldCaptureShot);
         const row = document.createElement('article');
         row.className = 'review-note';
         if (note.location) {
             const heading = document.createElement('h3');
-            heading.textContent = note.location;
+            heading.textContent = isGrouped(place) ? photoLabel(place) : note.location;
             row.append(heading);
         }
         const text = document.createElement('p');
-        const room = subjectFor(note.fieldCaptureShot);
         text.textContent = note.audioNeedsReview ? 'Couldn’t confirm speech in this recording.'
-            : isGrouped(room) && !note.audioPending ? sectionTranscript(room)
+            : isGrouped(place) && !note.audioPending ? sectionTranscript(place, record)
             : note.details?.trim() || 'Voice recording saved on this device.';
         row.append(text);
         if (note.audioPending || note.audioNeedsReview) {
@@ -1096,10 +1110,11 @@ const photoSubjects = {
     roof: ['Shingle', 'Ridge', 'Flashing', 'Vent', 'Chimney', 'Skylight', 'Valley', 'Gutter', 'Test square', 'Roof accessory'],
     interior: ['Ceiling', 'Wall', 'Floor', 'Window', 'Door', 'Trim']
 };
+const roomSubjects = [...new Set([...photoSubjects.interior, ...waterFixtureSubjects])];
 
 function refinementsFor(item) {
     if (item.waterRoom) return waterSubjects;
-    if (session.loss !== 'hail' || item === risk) return null;
+    if (item.room) return roomSubjects;
     if (item.section === 'Elevations') return photoSubjects.elevations;
     if (item.section === 'Roof overview') return photoSubjects.roof;
     if (item === interior) return photoSubjects.interior;
@@ -1111,8 +1126,8 @@ function photoContext(record, photo, item) {
         if ((photo.id && note.photoId === photo.id) || (photo.fieldCaptureNoteId && note.id === photo.fieldCaptureNoteId)) return true;
         if ((item.waterRoom || locatesWaterRoom(item)) && photo.id) return false;
         if (photo.fieldCaptureNoteId && (photo.fieldCaptureNarrated || note.fieldCaptureBatch)) return false;
-        return note.fieldCaptureShot === item.id ||
-            (item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label;
+        if (note.fieldCaptureShot) return note.fieldCaptureShot === item.id;
+        return (item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label;
     }).map(note => note.details || '').filter(Boolean).join('\n').slice(-2500);
 }
 
@@ -1269,7 +1284,7 @@ async function checkPhoto(item, photo, context) {
             currentPhoto.fieldCaptureShot !== photo.fieldCaptureShot ||
             photoContext(latest, { ...currentPhoto, id: photo.id }, item) !== context) return;
         if (locateRoom) {
-            const roomsFromNote = spokenWaterRooms(context);
+            const roomsFromNote = spokenRooms(context);
             const room = roomsFromNote.length === 1 ? rememberCaptureSection(roomsFromNote[0])
                 : !issue && !photo.qualityWarning ? recognizableWaterRooms.find(candidate => candidate.id === visibleRoom) : undefined;
             if (room) {
@@ -1766,10 +1781,7 @@ function finishPhotoBatch(batch) {
 }
 
 function spokenLocations(transcript) {
-    if (session.loss === 'water') {
-        const rooms = spokenWaterRooms(transcript);
-        if (rooms.length) return rooms;
-    }
+    const rooms = spokenRooms(transcript);
     const locations = new Set();
     for (const match of transcript.matchAll(/\b(front|right|rear|back|left|north|east|south|west)[ -]+(elevation|side|slope)\b/gi)) {
         if (/\b(?:not|rather than)\s+(?:the\s+)?$/i.test(transcript.slice(0, match.index))) continue;
@@ -1779,11 +1791,10 @@ function spokenLocations(transcript) {
             locations.add(direction + (match[2].toLowerCase() === 'slope' ? '-slope' : ''));
         }
     }
-    if (/\b(?:interior|living room|kitchen|bedroom|bathroom)\b/i.test(transcript)) locations.add(interior.id);
-    if (/\broof\b/i.test(transcript) && ![...locations].some(id => id.endsWith('-slope') || slopes.some(item => item.id === id))) {
+    if (!rooms.length && !locations.size && /\broof\b/i.test(transcript)) {
         locations.add(roof.id);
     }
-    return [...locations].map(subjectFor);
+    return [...rooms, ...[...locations].map(subjectFor)];
 }
 
 function saveVoiceNote(transcript, target, dictated = true, recordedNote, batch = recordedNote?.fieldCaptureBatch, narratedPhoto = false) {
@@ -1834,8 +1845,8 @@ function narratedPhotoLabel(item, transcript) {
         .filter(Boolean).join(' · ');
 }
 
-function sectionTranscript(room) {
-    return Object.values(store.get().observations).filter(note => note.fieldCaptureShot === room?.id && note.details?.trim())
+function sectionTranscript(room, record = store.get()) {
+    return Object.values(record.observations).filter(note => note.fieldCaptureShot === room?.id && note.details?.trim())
         .map(note => note.details.trim()).join('\n');
 }
 
@@ -1919,20 +1930,26 @@ function saveCameraNarration(shots, segments, target, recordingNote, fullText) {
         parts.push(segment.text);
         narrationByShot.set(closest, parts);
     }
-    // One unambiguous room can cover the other shots in the same clip. Keep the
+    // One unambiguous place can cover the other shots in the same clip. Keep the
     // component descriptions tied only to the closest shutter timestamps.
     const allAutomatic = shots.every(shot => shot.target === automatic || shot.target === automatic.id);
-    const rooms = session.loss === 'water' && allAutomatic ? spokenWaterRooms(clipText) : [];
-    const sharedRoom = rooms.length === 1 ? rememberCaptureSection(rooms[0]) : undefined;
-    if (sharedRoom && narrationByShot.size < shots.length) {
+    const places = allAutomatic ? spokenLocations(clipText) : [];
+    const sharedPlace = places.length === 1 ? rememberCaptureSection(places[0]) : undefined;
+    if (sharedPlace && narrationByShot.size < shots.length) {
         const silentBatches = new Set(shots.filter(shot => !narrationByShot.has(shot)).map(shot => shot.batch));
         for (const photo of fieldPhotos(true)) {
             if (silentBatches.has(photo.fieldCaptureBatch) && photo.fieldCaptureShot === automatic.id &&
-                !photo.guidedLabelEdited && !photo.fieldCaptureNoteId) assignWaterPhotoRoom(photo, sharedRoom);
+                !photo.guidedLabelEdited && !photo.fieldCaptureNoteId) {
+                if (sharedPlace.waterRoom) assignWaterPhotoRoom(photo, sharedPlace);
+                else store.moveFieldPhoto(recordId, photo.id, {
+                    fieldCaptureShot: sharedPlace.id, section: sharedPlace.section,
+                    label: photoLabel(sharedPlace), elevationKey: sharedPlace.elevationKey
+                }, { keepNarration: true });
+            }
         }
     }
     if (!segments.length) return saveVoiceNote(clipText, target, true, recordingNote);
-    let location = sharedRoom || (target.waterRoom ? target : undefined);
+    let location = sharedPlace || (target.waterRoom ? target : undefined);
     for (const shot of shots) {
         const parts = narrationByShot.get(shot);
         if (!parts) continue;
@@ -1982,12 +1999,12 @@ function saveOpeningNote(transcript, dictated = true) {
     }, { clearDraft: false });
     session.loss = loss;
     session.active = automatic.id;
-    if (loss === 'water') {
-        const rooms = spokenWaterRooms(details);
-        if (rooms.length === 1) {
-            session.active = session.activeSection = session.waterRoom = rememberCaptureSection(rooms[0]).id;
-            session.sectionOrder = [session.activeSection];
-        }
+    const places = spokenLocations(details);
+    if (places.length === 1 && places[0] !== roof) {
+        const place = rememberCaptureSection(places[0]);
+        session.active = session.activeSection = place.id;
+        if (place.waterRoom) session.waterRoom = place.id;
+        session.sectionOrder = [place.id];
     }
     session.locationWorkflow = 'automatic';
     delete session.openingDraft;
@@ -2502,14 +2519,22 @@ function showCustomSectionName(open) {
 }
 
 ui.newCaptureSection.onclick = () => {
-    ui.newSectionChoices.replaceChildren(...items().map(item => {
-        const row = document.createElement('li');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = photoLabel(item);
-        button.onclick = () => startNamedSection(item);
-        row.append(button);
-        return row;
+    ui.newSectionChoices.replaceChildren(...locationGroups().map(([name, places]) => {
+        const group = document.createElement('section');
+        const heading = document.createElement('h3');
+        heading.textContent = name;
+        const list = document.createElement('ul');
+        for (const item of places) {
+            const row = document.createElement('li');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = photoLabel(item);
+            button.onclick = () => startNamedSection(item);
+            row.append(button);
+            list.append(row);
+        }
+        group.append(heading, list);
+        return group;
     }));
     ui.newSectionChoices.scrollTop = 0;
     ui.newSectionName.value = '';
@@ -2527,7 +2552,7 @@ ui.newSectionForm.onsubmit = event => {
     }
     const item = items().find(candidate => [candidate.label, photoLabel(candidate)]
         .some(label => label.toLowerCase() === name.toLowerCase()));
-    startNamedSection(item || rememberCaptureSection({ label: name, section: 'Miscellaneous', waterRoom: session.loss === 'water' }));
+    startNamedSection(item || rememberCaptureSection({ label: name, section: 'Miscellaneous', room: true, waterRoom: session.loss === 'water' }));
 };
 function prepareLocationClarification(note) {
     clarifyingLocation = true;
