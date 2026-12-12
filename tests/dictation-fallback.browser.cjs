@@ -19,8 +19,7 @@ const { chromium } = require('playwright');
             };
             window.SpeechRecognition = class {
                 start() {
-                    if (window.speechFailure === 'empty-on-stop') {
-                        window.endEmptySpeech = () => this.onend();
+                    if (window.speechFailure === 'empty-on-stop' || window.speechFailure === 'native-works') {
                         this.onstart();
                         return;
                     }
@@ -32,7 +31,13 @@ const { chromium } = require('playwright');
                     }
                     this.onend();
                 }
-                stop() { this.onend(); }
+                stop() {
+                    if (window.speechFailure === 'native-works') {
+                        const final = Object.assign([{ transcript: 'I checked the front door.' }], { isFinal: true });
+                        this.onresult({ results: [final] });
+                    }
+                    this.onend();
+                }
             };
         });
         const url = (process.env.APEX_TEST_URL || 'http://127.0.0.1:8000') + '/inspection-capture.html';
@@ -73,15 +78,20 @@ const { chromium } = require('playwright');
         await page.locator('#savedFieldNotes').getByText('Door has a dent.', { exact: true }).waitFor();
         let transcriptions = 0;
         let previews = 0;
-        await page.route('https://api.openai.com/v1/audio/transcriptions', route => {
+        let previewText = 'Live words in the field.';
+        let releaseTranscript;
+        const secondCameraTranscript = new Promise(resolve => { releaseTranscript = resolve; });
+        await page.route('https://api.openai.com/v1/audio/transcriptions', async route => {
             const audio = route.request().postDataBuffer();
             if (audio.includes(Buffer.from('filename="live-voice.wav"'))) {
                 assert.ok(audio.includes(Buffer.from('RIFF')));
                 previews++;
-                return route.fulfill({ json: { text: 'Live words in the field.' } });
+                return route.fulfill({ json: { text: previewText } });
             }
             transcriptions++;
-            return route.fulfill({ json: { text: 'Front elevation. Downspout is aluminum and painted.' } });
+            const text = transcriptions === 4 ? await secondCameraTranscript : transcriptions === 5
+                ? 'I checked the baseboard.' : 'Front elevation. Downspout is aluminum and painted.';
+            return route.fulfill({ json: { text } });
         });
         await page.evaluate(() => {
             localStorage.setItem('chatgpt_api_key', 'sk-test');
@@ -124,21 +134,54 @@ const { chromium } = require('playwright');
         assert.equal(await page.evaluate(() => Object.values(InspectionStore.get().observations)
             .some(note => note.details?.includes('Live words in the field.'))), false);
 
-        await page.evaluate(() => { window.cameraAudioStarted = false; });
+        const field = page.locator('#captureDock').getByLabel('Field note', { exact: true });
+        assert.match(await field.inputValue(), /Downspout is aluminum and painted/);
+        previewText = 'I checked the door';
         await start.tap();
-        await page.waitForFunction(() => window.cameraAudioStarted);
-        await page.evaluate(() => {
-            window.endEmptySpeech();
-            window.endEmptySpeech();
-            window.endEmptySpeech();
-        });
-        await page.getByText(/Recording audio\. The full transcript is saved/).waitFor();
+        await page.getByText('Recording on this device…').waitFor();
+        await page.waitForFunction(() => document.getElementById('voiceText').value.endsWith('I checked the door'));
+        assert.match(await field.inputValue(), /Downspout is aluminum and painted\.\nI checked the door$/);
         assert.equal(await page.evaluate(() => window.microphoneTracks.some(track => track.readyState === 'live')), true);
         await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+        await start.waitFor();
+        assert.match(await field.inputValue(), /I checked the door$/);
+
+        previewText = 'I checked the base';
+        await start.tap();
+        await page.getByText('Recording on this device…').waitFor();
+        await page.waitForFunction(() => document.getElementById('voiceText').value.endsWith('I checked the base'));
+        assert.match(await field.inputValue(), /I checked the door\nI checked the base$/);
+        releaseTranscript('I checked the door casing.');
+        await page.waitForFunction(() => document.getElementById('voiceText').value
+            .endsWith('I checked the door casing.\nI checked the base'));
+        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
         await page.getByText('Voice note transcribed and saved.').waitFor();
+        assert.match(await field.inputValue(), /Downspout is aluminum and painted\.\nI checked the door casing\.\nI checked the baseboard\.$/);
+        await page.locator('#cameraPanel').waitFor();
         assert.equal(await page.evaluate(() => window.microphoneTracks.every(track => track.readyState === 'ended')), true);
-        assert.equal(transcriptions, 4);
-        console.log('Microphone denial is distinguished from a speech-service failure, and local recording works.');
+        assert.equal(transcriptions, 5);
+
+        // Mobile Safari can return native text on the first take and fail when restarting.
+        await page.reload();
+        await page.evaluate(() => {
+            Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' });
+            window.speechFailure = 'native-works';
+        });
+        await page.getByRole('button', { name: 'Open camera' }).tap();
+        await page.getByText('Listening…', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+        await start.waitFor();
+        assert.equal(transcriptions, 5);
+        assert.match(await field.inputValue(), /I checked the front door\.$/);
+        await start.tap();
+        await page.getByText('Recording on this device…').waitFor();
+        await page.waitForFunction(() => document.getElementById('voiceText').value
+            .endsWith('I checked the front door.\nI checked the base'));
+        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+        await page.getByText('Voice note transcribed and saved.').waitFor();
+        assert.equal(transcriptions, 6);
+
+        console.log('Camera dictation restarts and appends live text while earlier clips finish transcribing.');
     } finally {
         await browser.close();
     }
