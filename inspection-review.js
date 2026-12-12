@@ -5,6 +5,8 @@ function renderInspectionReview() {
     const photos = Object.entries(record.photos || {});
     const notes = Object.values(record.observations || {});
     const absences = Object.values(record.absences || {});
+    document.getElementById('reviewPhotoLabels').hidden = record.notes?.fieldCapture?.loss !== 'water' ||
+        !photos.some(([, photo]) => photo.fieldCaptureShot);
     const deleteControl=(kind,id,label)=>`<button type="button" class="review-delete review-manage" data-delete-kind="${kind}" data-delete-id="${escape(id)}" aria-label="Delete ${kind==='photos'?'photo':'observation'}: ${escape(label)}">Delete ${kind==='photos'?'photo':'observation'}</button>`;
     document.getElementById('reviewDate').textContent = new Date(record.updatedAt || record.startedAt).toLocaleString();
     document.getElementById('reviewCount').textContent = `${photos.length} photos · ${notes.length} inspector observations`;

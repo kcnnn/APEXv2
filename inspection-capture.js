@@ -1,4 +1,4 @@
-import { waterRooms, spokenWaterRooms, waterSubjects, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterFollowups } from './inspection-water-evidence.js?v=5';
+import { waterRooms, spokenWaterRooms, waterSubjects, waterFixtureSubjects, waterEvidenceKeys, waterEvidenceLabel, waterEvidenceForSubject, waterPhotoAreas, waterRoomPhotoLabel, waterVisibleSubject, waterVisualPresence, manualWaterChecks, waterPhotoInstructions, waterNarrationSubject, waterFollowups } from './inspection-water-evidence.js?v=6';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -70,7 +70,7 @@ let editingFieldNoteId;
 let fieldNoteBatch;
 let clarifyingLocation = false;
 let activeLocationGroup;
-const photoCheckVersion = item => item.waterRoom ? 9 : locatesWaterRoom(item) ? 10 : item.elevationKey ? 6 : 5;
+const photoCheckVersion = item => item.waterRoom ? 11 : locatesWaterRoom(item) ? 12 : item.elevationKey ? 6 : 5;
 const locatesWaterRoom = item => item === automatic && session.loss === 'water';
 const recognizableWaterRooms = waterRooms.filter(room => room.id === 'water-bathroom' || !room.id.endsWith('-bathroom'));
 
@@ -786,6 +786,26 @@ function photoCheckFormat(allowedSubjects, waterRoom, locateRoom) {
     };
 }
 
+async function verifyWaterOverview(mediaType, base64Data) {
+    const response = await window.sendOpenAIRequest({
+        apiKey: window.getAPIKey(), signal: AbortSignal.timeout(15000),
+        payload: {
+            model: 'gpt-4.1', max_tokens: 100,
+            system: 'Check whether this single photo is framed on one dominant fixture or surface. Use the image alone. A close view centered on the basin and faucet is Sink even when some countertop, mirror or cabinetry is visible. Use Vanity for a shot centered on the whole vanity unit. Return the dominant subject from the list only if it is unmistakable. Return an empty subject for a room-wide view or if unsure.',
+            text: { format: { type: 'json_schema', name: 'water_overview_check', strict: true, schema: {
+                type: 'object', additionalProperties: false, required: ['subject'],
+                properties: { subject: { type: 'string', enum: ['', ...waterFixtureSubjects] } }
+            } } },
+            messages: [{ role: 'user', content: [
+                { type: 'image', source: { media_type: mediaType, data: base64Data } }
+            ] }]
+        }
+    });
+    if (!response.ok) throw new Error('Overview verification unavailable');
+    const { subject } = readPhotoCheck(await response.json());
+    return waterFixtureSubjects.includes(subject) ? subject : '';
+}
+
 async function checkPhoto(item, photo, context) {
     const key = 'fieldPhotoReview:' + photo.revision;
     const locateRoom = locatesWaterRoom(item);
@@ -825,6 +845,13 @@ async function checkPhoto(item, photo, context) {
         const existingDownspout = item.elevationKey && elevationDownspoutEvidence(item, store.get(), savedPhotos());
         const visible = foundDownspout || (item.elevationKey && photo.fieldCaptureTask !== 'measurement' &&
             !existingDownspout.visible && await scanElevationDownspout(mediaType, base64Data, edges));
+        const labeledOverview = / · (?:room )?overview$/i.test(photo.guidedLabel || photo.label || '');
+        const specificWaterSubject = waterSubjects.includes(subject) && subject !== 'Overview';
+        const hasDetailEvidence = Array.isArray(waterEvidence) &&
+            waterEvidence.some(key => key !== 'overview' && waterEvidenceLabel(key));
+        const fixture = reviewWater && !issue && !photo.guidedLabelEdited && !specificWaterSubject && !hasDetailEvidence &&
+            (labeledOverview || view === 'Overview' || subject === 'Overview' || (Array.isArray(waterEvidence) && waterEvidence.includes('overview')))
+            ? await verifyWaterOverview(mediaType, base64Data) : '';
         const latest = store.get();
         const currentPhoto = latest.photos[photo.id];
         if (latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
@@ -843,8 +870,9 @@ async function checkPhoto(item, photo, context) {
         }
         const verifiedWater = new Set(reviewWater && !issue && Array.isArray(waterEvidence)
             ? waterEvidence.filter(key => waterEvidenceKeys.includes(key)) : []);
-        const visibleSubject = reviewWater && allowedSubjects?.includes(subject)
-            ? waterVisibleSubject(subject, verifiedWater) : '';
+        const visibleSubject = fixture || (reviewWater && specificWaterSubject
+            ? waterVisibleSubject(subject, verifiedWater) : '');
+        if (visibleSubject || hasDetailEvidence) verifiedWater.delete('overview');
         if (!issue && Object.hasOwn(waterVisualPresence, visibleSubject)) {
             verifiedWater.add(waterVisualPresence[visibleSubject]);
         }
@@ -852,7 +880,8 @@ async function checkPhoto(item, photo, context) {
             ? visibleSubject : [...verifiedWater].map(waterEvidenceLabel).find(Boolean);
         const viewLabel = view === 'Overview' && !subject ? ['Overview']
             : ['Close-up', 'Detail'].includes(view) && allowedSubjects?.includes(subject) ? [subject, view] : [];
-        const waterSubject = subjectFromEvidence || visibleSubject || (view === 'Overview' ? 'Overview' : '');
+        const waterSubject = subjectFromEvidence || visibleSubject ||
+            (view === 'Overview' || subject === 'Overview' ? 'Overview' : '');
         const waterLabel = waterSubject || issue === 'Photo may show a different subject'
             ? waterRoomPhotoLabel(item, waterSubject, waterPhotoAreas.includes(waterArea) && waterArea) : locateRoom ? item.label : photo.label;
         const measured = !issue && foundDownspout && Number.isFinite(downspoutSizeInches) && downspoutSizeInches > 0;

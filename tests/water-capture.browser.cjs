@@ -26,8 +26,14 @@ const { chromium } = require('playwright');
         let casingMatches = false;
         let regularResult;
         let locationChecks = 0;
+        let sinkAudit = false;
         await page.route('https://api.openai.com/v1/responses', route => {
             const request = route.request().postDataJSON();
+            if (request.text?.format?.name === 'water_overview_check') {
+                assert.equal(request.input[0].content.length, 1);
+                assert.equal(request.input[0].content[0].type, 'input_image');
+                return route.fulfill({ json: { output_text: JSON.stringify({ subject: sinkAudit ? 'Sink' : '' }) } });
+            }
             if (request.input[0].content[0].text === 'Expected subject: Risk') {
                 return route.fulfill({ json: { output_text: '{"issue":""}' } });
             }
@@ -38,7 +44,9 @@ const { chromium } = require('playwright');
                 issue: '', view: '', subject: '', waterArea: '',
                 waterEvidence: ['cabinet-present', 'baseboard-present', 'wall-present']
             };
-            if (evidence.location === 'Unlocated photo') {
+            if (sinkAudit && evidence.provisionalLabel === 'Bathroom · Overview') {
+                result = { ...result, view: 'Overview', waterEvidence: ['overview'] };
+            } else if (evidence.location === 'Unlocated photo') {
                 assert.match(request.instructions, /room is unknown/);
                 assert.ok(request.text.format.schema.properties.visibleRoom.enum.includes('water-bathroom'));
                 assert.ok(!request.text.format.schema.properties.visibleRoom.enum.includes('water-hall-bathroom'));
@@ -216,6 +224,34 @@ const { chromium } = require('playwright');
         await thumbnails.getByRole('button', { name: 'Unlocated photo', exact: true }).waitFor();
         assert.equal(await page.evaluate(() => InspectionStore.get().photos['ambiguous-detail'].fieldCaptureShot), 'auto');
         assert.equal(locationChecks, 6);
+
+        // Revisit a stored overview that was actually a fixture close-up.
+        await page.evaluate(async () => {
+            const store = InspectionStore;
+            store.startNew();
+            store.note('fieldCapture', { loss: 'water', active: 'auto', locationWorkflow: 'automatic' });
+            await store.recordPhoto('Miscellaneous', 'Bathroom · Overview', document.createElement('canvas').toDataURL(), {
+                id: 'saved-sink', fieldCaptureShot: 'water-bathroom'
+            });
+            const photo = store.get().photos['saved-sink'];
+            store.note('fieldPhotoReview:' + photo.revision, {
+                issue: '', context: '', subjectId: 'water-bathroom', version: 9, waterSubject: 'Overview', waterEvidence: ['overview']
+            });
+        });
+        sinkAudit = true;
+        await page.goto(new URL('inspection-review.html', page.url()).href);
+        await page.getByRole('heading', { name: 'Bathroom · Overview', exact: true }).waitFor();
+        await page.getByRole('link', { name: 'Check photo labels' }).click();
+        await thumbnails.getByRole('button', { name: 'Bathroom · Sink', exact: true }).waitFor();
+        const savedCheck = await page.evaluate(() => {
+            const record = InspectionStore.get();
+            return record.notes['fieldPhotoReview:' + record.photos['saved-sink'].revision];
+        });
+        assert.equal(savedCheck.waterSubject, 'Sink');
+        assert.equal(savedCheck.waterEvidence.includes('overview'), false);
+        await review.getByRole('button', { name: /Bathroom · .*room overview/ }).waitFor();
+        await page.getByRole('link', { name: 'Open inspection record' }).click();
+        await page.getByRole('heading', { name: 'Bathroom · Sink', exact: true }).waitFor();
         assert.deepEqual(errors, []);
     } finally {
         await browser.close();

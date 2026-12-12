@@ -43,8 +43,9 @@ export function waterVisibleSubject(subject, evidence) {
         ? unverifiedMeasurementSubjects[subject] : subject;
 }
 
-export const waterSubjects = [...tasks.map(task => task.label), 'Baseboard', 'Door casing', 'Moisture meter',
-    'Vanity', 'Cabinet', 'Floor', 'Wall', 'Ceiling', 'Sink'];
+export const waterFixtureSubjects = ['Sink', 'Vanity', 'Cabinet', 'Toilet', 'Tub', 'Shower', 'Floor', 'Wall', 'Ceiling',
+    'Baseboard', 'Door casing'];
+export const waterSubjects = [...tasks.map(task => task.label), ...waterFixtureSubjects, 'Moisture meter'];
 export const waterPhotoAreas = ['', 'Under-sink cabinet'];
 
 const detailLabels = {
@@ -65,7 +66,7 @@ export function waterRoomPhotoLabel(room, subject, area) {
 export const waterEvidenceKeys = [...tasks.map(task => task.key), 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
 
 export const waterPhotoInstructions = `For interior water-loss photos, set waterEvidence to an array of qualifying visible evidence tags. Use only the image to verify each tag. A note, filename, or requested photo is never proof. Rules:
-overview: a wide room view giving context.
+overview: a wide room view showing the layout of the room and the relationship between multiple fixtures, walls, or openings. A shot centered on a sink basin and faucet is a Sink detail, even if the countertop, mirror, or cabinet appears around it. A single cabinet, toilet, doorway, plumbing connection or trim detail is also a component shot. For component shots use view Detail or Close-up and give the dominant visible subject. Use Overview and the overview evidence tag only for a genuine room-wide shot.
 supply-line: the plumbing supply line or connection is clearly visible. Do not infer that it leaked.
 moisture: a moisture meter display with a legible reading. A tight crop of the meter is acceptable. Do not require that the probe contact is visible in the same frame.
 hinge: a close-up of the cabinet hinge and its mounting.
@@ -73,7 +74,7 @@ drawer: a close-up showing drawer construction or hardware such as the box, join
 baseboard: readable tape markings aligned with identifiable baseboard trim. A close-up can show just the trim and scale.
 casing: readable tape markings aligned with identifiable trim around a door opening. A close-up can show just the trim and scale.
 texture: a sharp close-up showing wall texture or a visibly smooth wall finish.
-cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. Report a verified measurement or readable meter both as a subject and with its evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Check for every type of evidence visible in the photo, even if no capture purpose or related note is provided. Use the expected subject, provisional label, and notes to understand the intended shot. Flag a different subject only when the image clearly contradicts that intent, and still return the subject that is visible when identifiable. Return waterArea as "Under-sink cabinet" only when the photo shows the interior of the cabinet under the sink, otherwise use "". Return an empty array for waterEvidence if no tag applies.`;
+cabinet-present, baseboard-present, casing-present, wall-present: return whenever the respective feature is identifiable, even in an overview. A sink alone does not establish cabinetry. When the intended shot is baseboard, casing, or moisture, inspect the relevant tool and trim or display closely. Never require an exact dimension or copy a number from the notes. Report a verified measurement or readable meter both as a subject and with its evidence tag. Use a general subject or leave it blank if the evidence is insufficient. Check for every type of evidence visible in the photo, even if no capture purpose or related note is provided. Use the expected subject, provisional label, and notes to understand the intended shot. Flag a different subject only when the image clearly contradicts a specific intended shot, and still return the visible subject when identifiable. A provisional Overview caption by itself does not establish an intended room-wide shot. Return waterArea as "Under-sink cabinet" only when the photo shows the interior of the cabinet under the sink, otherwise use "". Return an empty array for waterEvidence if no tag applies.`;
 
 const sourceMentioned = /\b(?:supply (?:line|hose)|shut[ -]?off valve|under[ -]?(?:the )?sink leak|leak(?:ing)? (?:under|beneath) (?:the )?sink)\b/i;
 
@@ -111,8 +112,8 @@ export function waterFollowups(room, photos, context, reportedCause, record) {
     const savedOverview = photos.some(photo => {
         const check = record.notes['fieldPhotoReview:' + photo.revision];
         if (photo.qualityWarning || (check?.subjectId === room.id && check.issue)) return false;
-        const labeled = [photo.label, photo.guidedLabel].some(label =>
-            / · (?:room )?overview$/i.test(label || ''));
+        if (check?.subjectId === room.id && !check.failed && check.waterSubject && check.waterSubject !== 'Overview') return false;
+        const labeled = / · (?:room )?overview$/i.test(photo.guidedLabel || photo.label || '');
         const note = record.observations[photo.fieldCaptureNoteId];
         return labeled || (note?.fieldCaptureShot === room.id && waterNarrationSubject(note.details || '') === 'Overview');
     });
