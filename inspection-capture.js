@@ -1,4 +1,4 @@
-import { waterRooms, spokenWaterRooms, waterSubjects, waterEvidenceKeys, waterPhotoInstructions, waterNarrationSubject, waterFollowups } from './inspection-water-evidence.js';
+import { waterRooms, spokenWaterRooms, waterSubjects, waterEvidenceKeys, waterPhotoInstructions, waterNarrationSubject, waterFollowups } from './inspection-water-evidence.js?v=2';
 import { downspoutMaterialRecorded, downspoutPaintRecorded, elevationEdgeImages } from './inspection-downspout-evidence.js';
 import { preparePhoto } from './photo-import.js';
 import { cameraPhotoWarning } from './inspection-photo-quality.js';
@@ -223,7 +223,7 @@ function fieldFollowups(item, record, photos) {
         const opening = record.observations['field-capture-opening']?.details || '';
         const openingRooms = spokenWaterRooms(opening);
         const cause = openingRooms.length === 1 && openingRooms[0] === item ? opening : '';
-        return waterFollowups(item, usable, checks, context, cause, awaitingReview);
+        return waterFollowups(item, usable, checks, context, cause, awaitingReview, record);
     }
     const tasks = damageTargets(context).filter(target =>
         !checks.some(check => check.documentedDamage?.includes(target)) && !awaitingReview('damage', target)
@@ -264,7 +264,7 @@ function renderFieldEvidence() {
         container.hidden = !tasks.length;
         container.querySelector('ul').replaceChildren(...tasks.map(task => {
             const li = document.createElement('li');
-            const text = container === ui.reviewFollowups ? task.item.label + ' · ' + task.text : task.text;
+            const text = container === ui.reviewFollowups || task.item.waterRoom ? task.item.label + ' · ' + task.text : task.text;
             if (task.kind === 'note') {
                 li.textContent = text;
                 return li;

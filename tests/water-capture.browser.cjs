@@ -32,9 +32,9 @@ const { chromium } = require('playwright');
             assert.match(request.instructions, /moisture meter display with a legible reading/i);
             assert.ok(request.text.format.schema.properties.waterEvidence.items.enum.includes('texture'));
             const tags = evidence.capturePurpose === 'water-moisture' ? (readable ? ['moisture'] : [])
-                : ['overview', 'cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
+                : ['cabinet-present', 'baseboard-present', 'casing-present', 'wall-present'];
             return route.fulfill({ json: { output_text: JSON.stringify({
-                issue: '', view: evidence.capturePurpose ? '' : 'Overview', subject: '',
+                issue: '', view: '', subject: '',
                 waterEvidence: tags, downspoutVisible: false, downspoutSizeInches: null, documentedDamage: []
             }) } });
         });
@@ -55,6 +55,7 @@ const { chromium } = require('playwright');
             await followups.getByRole('button', { name: prompt }).waitFor();
         }
         assert.equal(await followups.getByRole('button', { name: /room overview/ }).count(), 0);
+        await followups.getByRole('button', { name: /Hall bathroom · .*wall texture/ }).waitFor();
         const moisture = followups.getByRole('button', { name: /moisture meter/ });
         await moisture.click();
         await page.locator('#cameraPanel').waitFor();

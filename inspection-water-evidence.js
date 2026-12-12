@@ -40,7 +40,7 @@ cabinet-present, baseboard-present, casing-present, wall-present: return wheneve
 const sourceMentioned = /\b(?:supply (?:line|hose)|shut[ -]?off valve|under[ -]?(?:the )?sink leak|leak(?:ing)? (?:under|beneath) (?:the )?sink)\b/i;
 
 export function waterNarrationSubject(text) {
-    if (/\boverview\b/i.test(text)) return 'Overview';
+    if (/\b(?:overview|wide (?:shot|view)|overall (?:shot|view))\b/i.test(text)) return 'Overview';
     const descriptions = [
         [/\b(?:moisture meter|moisture reading)\b/i, 'Moisture meter reading'],
         [/\b(?:hinge|hinges)\b/i, 'Cabinet hinge'],
@@ -56,14 +56,24 @@ export function waterNarrationSubject(text) {
     return descriptions.find(([pattern]) => pattern.test(text))?.[1];
 }
 
-export function waterFollowups(room, photos, checks, context, reportedCause, awaitingReview) {
+export function waterFollowups(room, photos, checks, context, reportedCause, awaitingReview, record) {
     if (!photos.length && !context && !reportedCause) return [];
     const verified = new Set(checks.filter(check => !check.issue && !check.failed)
         .flatMap(check => check.waterEvidence || []));
+    // An overview is a framing label the adjuster can supply. Use the photo's own
+    // evidence so an overview in another room or an unattached note cannot count.
+    const savedOverview = photos.some(photo => {
+        const check = record.notes['fieldPhotoReview:' + photo.revision];
+        if (photo.qualityWarning || (check?.subjectId === room.id && check.issue)) return false;
+        const labeled = [photo.label, photo.guidedLabel].some(label =>
+            / · (?:room )?overview$/i.test(label || ''));
+        const note = record.observations[photo.fieldCaptureNoteId];
+        return labeled || (note?.fieldCaptureShot === room.id && waterNarrationSubject(note.details || '') === 'Overview');
+    });
     const reported = pattern => context.split(/[.!?;\n]/).some(clause =>
         pattern.test(clause) && !/\b(?:no|without)\b.*$/i.test(clause.slice(0, clause.search(pattern))));
     const conditions = {
-        overview: true,
+        overview: !savedOverview,
         'supply-line': sourceMentioned.test(reportedCause) || reported(sourceMentioned),
         moisture: true,
         hinge: verified.has('cabinet-present') || verified.has('drawer') || reported(/\b(?:vanity|cabinet(?:s|ry)?)\b/i),
