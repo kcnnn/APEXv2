@@ -14,6 +14,10 @@ const { chromium } = require('playwright');
             window.SpeechRecognition = class {
                 start() {
                     this.onstart();
+                    window.endRecognition = error => {
+                        if (error) this.onerror({ error });
+                        this.onend();
+                    };
                     const results = [];
                     window.deliverDictation = (text, isFinal = false) => {
                         const result = Object.assign([{ transcript: text }], { isFinal });
@@ -61,12 +65,18 @@ const { chromium } = require('playwright');
         await page.getByRole('button', { name: 'Open camera' }).click();
         const shutter = page.getByRole('button', { name: 'Take photo', exact: true });
         await page.getByText('Listening…', { exact: true }).waitFor();
+        await page.evaluate(() => window.endRecognition('no-speech'));
+        await page.getByText('Listening…', { exact: true }).waitFor();
         const noteField = page.getByRole('textbox', { name: 'Field note' });
         await page.evaluate(() => window.deliverDictation('Front elevation'));
         assert.equal(await noteField.inputValue(), 'Front elevation');
         await shutter.click();
         await page.locator('#progressText').getByText('2 photos captured').waitFor();
-        await page.evaluate(() => window.deliverDictation('Front elevation. This is the overview.', true));
+        await page.evaluate(() => {
+            window.deliverDictation('Front elevation. This is the overview.', true);
+            window.endRecognition();
+        });
+        await page.getByText('Listening…', { exact: true }).waitFor();
         await new Promise(resolve => setTimeout(resolve, 200));
         await page.evaluate(() => window.deliverDictation('Here is the front door. The door has mechanical damage.', true));
         await shutter.click();
@@ -74,6 +84,7 @@ const { chromium } = require('playwright');
         assert.match(await noteField.inputValue(), /overview.*front door/);
         await page.getByRole('button', { name: 'Close camera' }).click();
         await page.getByText('Voice note saved.', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Start voice note' }).waitFor();
         const [overview, door] = await page.evaluate(() => Object.values(InspectionStore.get().photos).slice(1).map(photo => ({
             label: photo.label, transcript: InspectionStore.get().observations[photo.fieldCaptureNoteId]?.details
         })));

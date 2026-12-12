@@ -929,7 +929,7 @@ async function recordOfflineVoice(target, batch, camera = false) {
         };
         recorder.start();
         job.startedAt = performance.now();
-        job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
+        if (!camera) job.timeout = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
         ui.voiceStatus.textContent = 'Recording on this device…';
     } catch (error) {
         job.microphone?.getTracks().forEach(track => track.stop());
@@ -1156,6 +1156,8 @@ function startVoice(button, status, save, onUnavailable, camera) {
     let transcript = '';
     let draft = '';
     let permissionBlocked = false;
+    let errorCode;
+    const startedAt = performance.now();
     setVoiceState(button, 'active');
     status.textContent = 'Starting microphone…';
     speech.onstart = () => {
@@ -1188,7 +1190,8 @@ function startVoice(button, status, save, onUnavailable, camera) {
     };
     speech.onerror = event => {
         if (event.error === 'aborted' && stopRequested) return;
-        permissionBlocked = event.error === 'not-allowed';
+        errorCode = event.error;
+        permissionBlocked = errorCode === 'not-allowed';
         const errors = {
             'no-speech': 'The browser returned no speech.',
             'not-allowed': 'The browser blocked microphone or speech access. Allow microphone access for this site, then retry.',
@@ -1204,15 +1207,22 @@ function startVoice(button, status, save, onUnavailable, camera) {
         clearTimeout(speechStopTimer);
         recognition = undefined;
         voiceButton = undefined;
-        releaseEditor();
         if (camera) {
-            camera.segments.push(...(camera.results || []));
+            const results = camera.results || [];
+            camera.segments.push(...results);
             camera.results = [];
             camera.transcript = camera.segments.map(segment => segment.text).join(' ');
-            if (!stopRequested && !speechError && camera.transcript && (stream || opening)) {
+            const cameraOpen = !stopRequested && (stream || opening);
+            const quietEnd = !errorCode || errorCode === 'no-speech';
+            // Browsers can end a continuous session after silence. Bound rapid retries
+            // in case the speech service ends immediately every time it starts.
+            camera.quickEnds = results.length || performance.now() - startedAt >= 1000
+                ? 0 : (camera.quickEnds || 0) + 1;
+            if (cameraOpen && quietEnd && camera.quickEnds <= 2) {
                 startVoice(button, status, save, onUnavailable, camera);
                 return;
             }
+            releaseEditor();
             cameraVoiceActive = false;
             camera.ended = true;
             setVoiceState(button, 'idle');
@@ -1223,10 +1233,10 @@ function startVoice(button, status, save, onUnavailable, camera) {
                 status.textContent = speechError || 'No speech recorded.';
             }
             finishCameraDictation();
-            if (!stopRequested && speechError && !permissionBlocked && !camera.transcript &&
-                (stream || opening) && offlineRecordingAvailable()) startCameraDictation(activeItem(), true);
+            if (cameraOpen && !permissionBlocked && offlineRecordingAvailable()) startCameraDictation(activeItem(), true);
             return;
         }
+        releaseEditor();
         if (transcript) {
             setVoiceState(button, 'idle');
             try {
