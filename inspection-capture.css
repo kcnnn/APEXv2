@@ -105,7 +105,19 @@ li button { width: 100%; justify-content: flex-start; text-align: left; }
 #openCamera, #sectionHeading, #deviceCamera { grid-column: 1 / -1; }
 #sectionHeading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
 #sectionHeading #progressText { padding: .4rem .25rem; }
-#nameCaptureSection { padding: .45rem .7rem; color: var(--active); font-size: .92rem; }
+#sectionPrompt {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: .15rem;
+    box-sizing: border-box;
+}
+#sectionPrompt button { padding: .45rem .6rem; font-size: .9rem; min-height: 44px; }
+#nameCaptureSection, #stayInSection { background: transparent; color: var(--active); }
+#sectionQuestion { width: 100%; padding: .4rem 0 .15rem; line-height: 1.35; text-align: center; }
+#sectionHint { display: block; font-size: .83rem; font-weight: 400; }
+#confirmSection, #reviewConfirmSection { background: var(--active); color: white; }
 #cameraTarget { overflow-wrap: anywhere; font-size: 1.12rem; letter-spacing: -.02em; padding: .4rem .25rem; }
 #cameraTarget:empty { display: none; }
 .capture-controls, .shutter-actions { display: contents; }
@@ -142,7 +154,7 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     color: white;
 }
 #capture:has([data-live]) :is(#newCaptureSection, #reviewButton, #progressText, #connectionStatus),
-[data-live] :is(#cameraTarget, #nameCaptureSection, #voiceStatus, #cameraPrompts, #closeCamera) {
+[data-live] :is(#cameraTarget, #sectionPrompt, #voiceStatus, #cameraPrompts, #closeCamera) {
     color: white;
     background: var(--glass);
     border-radius: 22px;
@@ -205,7 +217,7 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     object-fit: contain;
 }
 [data-live] #sectionHeading { display: contents; }
-[data-live] :is(#cameraTarget, #nameCaptureSection) {
+[data-live] :is(#cameraTarget, #sectionPrompt) {
     position: relative;
     grid-area: 1 / 1 / 2 / -1;
     place-self: start center;
@@ -216,7 +228,15 @@ main:has(#captureDock[data-live]) > :is(.app-bar, #appUpdate) { display: none; }
     font-size: .93rem;
     text-align: center;
 }
-#connectionStatus:not(:empty) + [data-live] :is(#cameraTarget, #nameCaptureSection) { margin-top: calc(var(--safe-top) + 6.1rem); }
+#connectionStatus:not(:empty) + [data-live] :is(#cameraTarget, #sectionPrompt) { margin-top: calc(var(--safe-top) + 6.1rem); }
+[data-live] #sectionPrompt {
+    max-width: min(22rem, 94%);
+    max-height: none;
+    padding: .15rem .35rem;
+    background: rgb(16 17 20 / 82%);
+}
+[data-live] #sectionPrompt :is(#nameCaptureSection, #stayInSection) { color: white; }
+[data-live] #confirmSection { background: white; color: var(--ink); border-radius: 20px; }
 [data-live] :is(#voice, #addPhoto) {
     grid-row: 6;
     background: none;
@@ -595,7 +615,7 @@ dialog .capture-heading button, #newSectionChoices button, #newSectionDialog .se
         padding: 0 var(--safe-right) 0 0;
     }
     #capture:has([data-live]) #fieldFollowups { scroll-margin-top: calc(var(--safe-top) + .5rem); }
-    #cameraPanel, [data-live] :is(#cameraTarget, #nameCaptureSection, #cameraInfo, #captureStatus, #voiceSetup, #deviceCamera),
+    #cameraPanel, [data-live] :is(#cameraTarget, #sectionPrompt, #cameraInfo, #captureStatus, #voiceSetup, #deviceCamera),
     [data-live] #voiceFallback[data-listening] { grid-area: 1 / 1 / -1 / 2; }
     [data-live] #voice, #retakeReference { grid-area: 1 / 2; }
     #shutter { grid-area: 2 / 2; }

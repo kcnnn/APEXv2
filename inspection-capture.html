@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Field capture | APEX</title>
     <link rel="stylesheet" href="apex-ui.css">
-    <link rel="stylesheet" href="inspection-capture.css?v=28">
+    <link rel="stylesheet" href="inspection-capture.css?v=29">
 </head>
 <body>
     <main>
@@ -53,7 +53,15 @@
                     <div class="camera-actions">
                         <div id="sectionHeading">
                             <strong id="cameraTarget"></strong>
-                            <button id="nameCaptureSection" type="button" hidden>Say or tap to name section</button>
+                            <div id="sectionPrompt" hidden>
+                                <div id="sectionQuestion" role="status" hidden>
+                                    <strong>What section is this?</strong>
+                                    <span id="sectionHint"></span>
+                                </div>
+                                <button id="confirmSection" type="button" hidden></button>
+                                <button id="nameCaptureSection" type="button">Say or tap to name section</button>
+                                <button id="stayInSection" type="button" hidden>Stay here</button>
+                            </div>
                         </div>
                         <button id="openCamera" class="primary icon camera-icon" type="button">Open camera</button>
                         <div id="shutterActions" class="shutter-actions" hidden>
@@ -128,6 +136,7 @@
                 <h2 id="reviewAttentionTitle">Needs attention</h2>
                 <ul id="exceptions" hidden></ul>
                 <div id="reviewFollowups" hidden><ul></ul></div>
+                <button id="reviewConfirmSection" type="button" hidden></button>
                 <button id="reviewLocationPrompt" type="button" hidden>Confirm photo locations</button>
                 <form id="reviewAssignRoom" hidden>
                     <label for="reviewRoomChoice">Assign unlocated photos to a room</label>
@@ -198,8 +207,8 @@
             </form>
         </dialog>
     </main>
-    <script src="inspection-store.js?v=19"></script>
+    <script src="inspection-store.js?v=20"></script>
     <script src="api-config.js?v=9"></script>
-    <script type="module" src="inspection-capture.js?v=53"></script>
+    <script type="module" src="inspection-capture.js?v=54"></script>
 <script type="module" src="apex-offline-register.js?v=2"></script></body>
 </html>

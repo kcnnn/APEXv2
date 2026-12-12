@@ -419,7 +419,7 @@ window.InspectionStore = {
     },
     // Name a whole provisional section in one write, including photos still
     // saving to IndexedDB and recordings waiting for a transcript.
-    nameFieldSection(recordId, capture, previous, place, labelFor) {
+    nameFieldSection(recordId, capture, previous, place, labelFor, reuseCheck) {
         const record = readInspectionRecord();
         if (record.id !== recordId) throw new Error('The active claim changed. Reopen field capture.');
         const location = { fieldCaptureShot: place.id, section: place.section, elevationKey: place.elevationKey };
@@ -433,8 +433,11 @@ window.InspectionStore = {
             if (photo.fieldCaptureShot !== previous.id) continue;
             const label = labelFor(photo.fieldCaptureNarrated && record.observations[photo.fieldCaptureNoteId]?.details);
             Object.assign(photo, location, { label });
-            if (!photo.guidedLabelEdited) delete photo.guidedLabel;
-            else if (photo.guidedLabel?.startsWith(previous.label + ' · ')) {
+            const guided = reuseCheck(record.notes['fieldPhotoReview:' + photo.revision]);
+            if (!photo.guidedLabelEdited) {
+                if (guided) photo.guidedLabel = guided;
+                else delete photo.guidedLabel;
+            } else if (photo.guidedLabel?.startsWith(previous.label + ' · ')) {
                 photo.guidedLabel = labelFor() + photo.guidedLabel.slice(previous.label.length);
             }
         }

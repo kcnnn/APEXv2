@@ -8,7 +8,7 @@ Apex helps an adjuster photograph a loss, dictate observations and leave with a 
 
 1. Describe the reported loss and where you are inspecting. For example, “I’m here for a supply line leak under the sink in the hall bathroom.”
 2. Open the camera. Allow camera and microphone access. Describe the room and each subject as you take photos. Pause and resume dictation as needed. The section stays active across recordings.
-3. Tap **New section** when entering another room, elevation, roof slope or roof area. The camera and mic open together. Say “I’m at the front elevation” and describe each subject as you photograph it. Earlier shots in this section get the same location. If the location is unclear, tap the naming prompt or name the section from **Review**. Use **Go to section** to resume an existing room.
+3. Tap **New section** when entering a room, elevation, roof slope or roof area. The camera and mic open together. Say “I’m at the front elevation” and describe each subject as you photograph it. If the section is still unnamed after 10 seconds, Apex asks for its name while you keep shooting. Photo checks can suggest a room sooner. Say the name, confirm the suggestion or choose a name. The name applies to earlier shots and notes in this section. If you try to switch sections first, Apex waits for a name and then continues. Tap **Stay here** to cancel the switch. Use **Go to section** to resume an existing room.
 4. Open **Review** to see follow-ups, labeled thumbnails and saved notes. Tap a photo warning to inspect the image, then tap **Retake** to photograph the same subject. Apex keeps the original and links the new shot to it. Tap a missing-evidence prompt to open the camera, or a thumbnail to edit the label or confirm readable evidence.
 5. Open the inspection record to review the summary, unpriced Xactimate scope and supporting photos. Check quantities and codes before relying on the scope. Download the report and labeled ZIP. Keep a separate private backup before replacing the inspection.
 
@@ -49,7 +49,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 With Node.js, Playwright and Chrome installed, run the field regression checks in another shell. Set `APEX_CHROMIUM` to an alternate Chromium executable or `APEX_TEST_URL` to a different local server if needed.
 
 ```sh
-node --test --test-concurrency=3 tests/*.test.* tests/{home-workspace-choice,camera-save,capture-sections,section-locations,spoken-sections,section-recordings,room-walkthrough,live-section-check,dictation-fallback,automatic-capture,offline-capture,water-capture,field-capture,field-evidence,estimate-report,risk-photo,mobile-capture-layout,guided-inspection,review-delete,review-retake,claim-notes,backup-unified}.browser.cjs
+node --test --test-concurrency=3 tests/*.test.* tests/{home-workspace-choice,camera-save,capture-sections,section-locations,spoken-sections,section-recordings,section-suggestions,room-walkthrough,live-section-check,dictation-fallback,automatic-capture,offline-capture,water-capture,field-capture,field-evidence,estimate-report,risk-photo,mobile-capture-layout,guided-inspection,review-delete,review-retake,claim-notes,backup-unified}.browser.cjs
 ```
 
 These tests check application behavior with simulated inputs. Accuracy on actual inspections requires a separate review of private reference photos and an on-device test. Keep photos, recordings, backups, credentials and model responses outside Git.

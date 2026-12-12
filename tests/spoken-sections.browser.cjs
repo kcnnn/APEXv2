@@ -11,8 +11,10 @@ const { chromium } = require('playwright');
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.addInitScript(() => {
+            window.speechStarts = 0;
             window.SpeechRecognition = class {
                 start() {
+                    window.speechStarts++;
                     this.onstart();
                     const results = [];
                     window.say = (text, isFinal = true) => {
@@ -32,11 +34,15 @@ const { chromium } = require('playwright');
         assert.equal(await page.getByText(/Detailed workspace|Background review settings/).count(), 0);
 
         const shutter = page.locator('#shutter:enabled');
+        const listening = page.getByRole('button', { name: 'Stop voice note', exact: true });
+        const prompt = page.locator('#sectionPrompt');
+        const question = page.locator('#sectionQuestion');
+        const stay = page.locator('#stayInSection');
         const newSection = async () => {
             await page.locator('#newCaptureSection').tap();
             assert.equal(await page.locator('dialog[open]').count(), 0);
             await shutter.waitFor();
-            await page.getByRole('button', { name: 'Stop voice note', exact: true }).waitFor();
+            await listening.waitFor();
         };
         const takeAndDescribe = async text => {
             // Deliver the transcript just after the shutter, in the same event
@@ -50,8 +56,14 @@ const { chromium } = require('playwright');
         const door = 'The front door has mechanical damage on the bottom right corner.';
         const hallway = 'This is the hallway overview.';
         await newSection();
+        // Waiting for a name should prompt without implying a switch is pending.
+        assert.ok(await prompt.isVisible() && await question.isHidden() && await stay.isHidden());
+        await question.waitFor({ timeout: 15000 });
+        assert.match(await question.textContent(), /What section is this\?/i);
+        assert.ok(await stay.isHidden() && await shutter.isVisible() && await listening.isVisible());
         await takeAndDescribe(overview);
         await page.locator('#cameraTarget').getByText('Elevation · Front', { exact: true }).waitFor();
+        assert.ok(await prompt.isHidden());
         await takeAndDescribe(door);
         // Move directly into a different section with the camera still open.
         await newSection();
@@ -73,6 +85,22 @@ const { chromium } = require('playwright');
             assert.equal(note.fieldCaptureShot, photo.fieldCaptureShot);
         }
         const picker = page.locator('#sectionPicker');
+        const liveCapture = () => page.evaluate(() => ({
+            section: InspectionStore.get().notes.fieldCapture.activeSection,
+            video: document.querySelector('#preview').srcObject.getVideoTracks()[0].id,
+            speechStarts: window.speechStarts
+        }));
+        const requestSwitch = async action => {
+            const before = await liveCapture();
+            await action();
+            await question.waitFor({ timeout: 3000 });
+            assert.match(await question.textContent(), /What section is this\?/i);
+            assert.ok(await stay.isVisible());
+            assert.equal(await page.locator('dialog[open]').count(), 0);
+            assert.equal(await picker.inputValue(), before.section);
+            assert.deepEqual(await liveCapture(), before);
+            assert.ok(await shutter.isVisible() && await listening.isVisible());
+        };
         assert.equal(await picker.inputValue(), third.fieldCaptureShot);
         await picker.selectOption(first.fieldCaptureShot);
         assert.deepEqual(await page.locator('#savedFieldNotes p').allTextContents(), [overview, door]);
@@ -92,14 +120,20 @@ const { chromium } = require('playwright');
         const unnamed = 'This is the overview.';
         const bedroom = "I'm in the bedroom.";
         await takeAndDescribe(unnamed);
-        await page.getByRole('button', { name: 'Stop voice note', exact: true }).tap();
+        await listening.tap();
         const resume = page.getByRole('button', { name: 'Start voice note', exact: true });
         await resume.waitFor();
         await shutter.tap();
         await resume.tap();
-        await page.getByRole('button', { name: 'Stop voice note', exact: true }).waitFor();
+        await listening.waitFor();
+        // Canceling the switch must also cancel the deferred navigation when
+        // the inspector eventually names the room.
+        await requestSwitch(() => page.locator('#newCaptureSection').tap());
+        await stay.tap();
+        assert.ok(await stay.isHidden());
         await page.evaluate(phrase => window.say(phrase), bedroom);
         await page.locator('#cameraTarget').getByText('Bedroom', { exact: true }).waitFor();
+        assert.ok(await prompt.isHidden() && await listening.isVisible());
         const firstBedroom = await picker.inputValue();
 
         // Repeating the same room type after New section is a different room.
@@ -133,24 +167,71 @@ const { chromium } = require('playwright');
         await takeAndDescribe('This is bedroom three. This is the overview.');
         await page.locator('#cameraTarget').getByText('Bedroom · 3', { exact: true }).waitFor();
 
-        // A section can also be named from Review, without leaving the room
-        // currently in use or losing a photo that preceded the name.
+        // Review remains accessible before the room has been named.
         await newSection();
         await takeAndDescribe('Window close-up of glazing bead damage.');
         await shutter.tap();
-        await newSection();
-        await takeAndDescribe('Rear elevation, front door.');
-        await page.locator('#cameraTarget').getByText('Elevation · Rear', { exact: true }).waitFor();
         await page.locator('#reviewButton').tap();
         await page.locator('#reviewLocationPrompt').filter({ hasText: /Name Section/ }).tap();
         await page.locator('#newSectionChoices').getByText('Elevation · Left', { exact: true }).tap();
         await page.locator('#reviewLocationPrompt').waitFor({ state: 'hidden' });
+        await page.locator('#backButton').tap();
+        assert.equal(await picker.inputValue(), 'left');
+        await newSection();
+        await takeAndDescribe('Rear elevation, front door.');
+        await page.locator('#cameraTarget').getByText('Elevation · Rear', { exact: true }).waitFor();
+        await page.locator('#reviewButton').tap();
         assert.deepEqual((await gallery.locator('.review-thumbnail span').allTextContents()).slice(-4), [
             'Bedroom · 3 · Overview', 'Elevation · Left · Window · Glazing bead damage · Close-up',
             'Elevation · Left', 'Elevation · Rear · Door'
         ]);
         await page.locator('#backButton').tap();
         assert.equal(await picker.inputValue(), 'rear');
+
+        // A spoken answer completes the requested New section automatically.
+        await newSection();
+        await takeAndDescribe('Here is the window close-up.');
+        await page.evaluate(() => window.say('The bedroom and bathroom share this wall.'));
+        await page.waitForTimeout(350);
+        assert.ok(await prompt.isVisible());
+        const pending = await picker.inputValue();
+        await requestSwitch(() => page.locator('#newCaptureSection').tap());
+        await page.evaluate(() => window.say("I'm at the right elevation."));
+        await stay.waitFor({ state: 'hidden' });
+        await page.locator('#nameCaptureSection').waitFor();
+        await shutter.waitFor();
+        await listening.waitFor();
+        assert.notEqual(await picker.inputValue(), pending);
+        assert.ok(await question.isHidden());
+        assert.equal(await page.locator('#voiceText').inputValue(), '');
+
+        // The picker must defer its switch too. This time name the section
+        // manually and verify that both previous photos stayed behind.
+        await takeAndDescribe(unnamed);
+        await requestSwitch(() => picker.selectOption('rear'));
+        await page.locator('#nameCaptureSection').tap();
+        await page.locator('#newSectionChoices').getByText('Office', { exact: true }).tap();
+        await page.locator('#cameraTarget').getByText('Elevation · Rear', { exact: true }).waitFor();
+        assert.ok(await prompt.isHidden());
+        assert.equal(await picker.inputValue(), 'rear');
+        assert.deepEqual(await page.locator('#savedFieldNotes p').allTextContents(), ['Rear elevation, front door.']);
+        await page.locator('#reviewButton').tap();
+        assert.deepEqual((await gallery.locator('.review-thumbnail span').allTextContents()).slice(-2), [
+            'Elevation · Right · Window · Close-up', 'Office · Overview'
+        ]);
+
+        // A typed answer is still part of this section after the field closes.
+        await page.locator('#backButton').tap();
+        await newSection();
+        await page.locator('#closeCamera').tap();
+        await page.locator('#typeVoiceNote').tap();
+        const typed = 'This is the utility room. Chipped trim.';
+        await page.locator('#voiceText').fill(typed);
+        await page.locator('#typeVoiceNote').tap();
+        await page.locator('#cameraTarget').getByText('Utility room', { exact: true }).waitFor();
+        await picker.selectOption('rear');
+        await picker.selectOption({ label: 'Utility room' });
+        assert.deepEqual(await page.locator('#savedFieldNotes p').allTextContents(), [typed]);
         assert.deepEqual(errors, []);
     } finally {
         await browser.close();

@@ -75,7 +75,9 @@ let editingFieldNoteId;
 let fieldNoteBatch;
 let clarifyingLocation = false;
 let activeLocationGroup;
-const photoCheckVersion = item => item.waterRoom ? 17 : locatesWaterRoom(item) ? 18 : item.elevationKey ? 7 : item.room ? 6 : 5;
+let sectionReminder;
+let nextSectionAction;
+const photoCheckVersion = item => item.pendingLocation ? 19 : item.waterRoom ? 17 : locatesWaterRoom(item) ? 18 : item.elevationKey ? 7 : item.room ? 6 : 5;
 const locatesWaterRoom = item => item === automatic && session.loss === 'water';
 const waterRooms = builtInWaterRooms.map(room => ({ ...room, room: true, label: store.captureRoomLabel(room.label) }))
     .sort((a, b) => Number(a.label.includes(' · ')) - Number(b.label.includes(' · ')));
@@ -173,8 +175,9 @@ function renderCamera() {
     if (stream && ui.progressText.parentNode !== ui.captureToolbar) ui.captureToolbar.prepend(ui.progressText);
     if (!stream && ui.progressText.parentNode !== ui.sectionHeading) ui.sectionHeading.append(ui.progressText);
     const pending = !retake && activeItem().pendingLocation;
-    ui.nameCaptureSection.hidden = !pending;
+    ui.sectionPrompt.hidden = !pending;
     ui.nameCaptureSection.disabled = opening || savingSingle;
+    ui.confirmSection.disabled = opening || savingSingle;
     ui.cameraTarget.textContent = pending ? '' : retake ? 'Retake photo ' + retake.number + ' · ' + reviewLabel(retake)
         : activeFollowup?.key === 'texture' ? waterRoomPhotoLabel(activeFollowup.item, activeFollowup.label) : activeFollowup?.text ||
         (currentSection() ? photoLabel(subjectFor(currentSection())) : '');
@@ -275,11 +278,25 @@ function renderSectionPicker(photos) {
     ui.sectionPicker.disabled = ui.newCaptureSection.disabled = opening || savingSingle;
 }
 
-function changeCaptureSection(item) {
+function changeCaptureSection(item, proceed = () => changeCaptureSection(item)) {
     if (opening || savingSingle) return;
+    nextSectionAction = undefined;
     if (!ui.voiceFallback.hidden && !ui.voiceText.readOnly && ui.voiceText.value.trim()) {
         ui.voiceFallback.requestSubmit();
         if (ui.voiceText.value.trim()) return;
+    }
+    // Ask in the viewfinder. Do not interrupt the recording that can supply
+    // the missing name, or send the next shutter press to a different room.
+    const current = activeItem();
+    if (current.pendingLocation && current.id !== item.id) {
+        const mic = recording || cameraDictation;
+        if (mic?.target === current) identifySection(current, mic.confirmedText ?? mic.previewText ?? mic.liveText);
+        if (current.pendingLocation) {
+            nextSectionAction = proceed;
+            render();
+            revealCamera();
+            return false;
+        }
     }
     stopVoice();
     stopCamera();
@@ -310,23 +327,23 @@ function changeCaptureSection(item) {
     return true;
 }
 
+function distinctRoom(place, record) {
+    // Two visits to "bedroom" via New section are separate rooms. Selecting
+    // an existing section explicitly, on the other hand, resumes that room.
+    if (!place.room || !place.id || ![...Object.values(record.observations), ...Object.values(record.photos)]
+        .some(entry => entry.fieldCaptureShot === place.id)) return place;
+    let number = 2;
+    const prefix = place.label + ' · ';
+    while (session.namedSections.some(item => item.label === prefix + number)) number++;
+    return { ...place, id: undefined, label: prefix + number };
+}
+
 function nameSection(pending, place, manual = false) {
     if (!pending.pendingLocation) return;
     const previousId = pending.id;
     const active = session.activeSection === previousId;
     const namedSections = session.namedSections.filter(section => section.id !== previousId);
-    // Two visits to "bedroom" via New section are separate rooms. Selecting
-    // an existing section explicitly, on the other hand, resumes that room.
-    if (!manual && place.room && place.id) {
-        const record = store.get();
-        if ([...Object.values(record.observations), ...Object.values(record.photos)]
-            .some(entry => entry.fieldCaptureShot === place.id)) {
-            let number = 2;
-            const prefix = place.label + ' · ';
-            while (namedSections.some(item => item.label === prefix + number)) number++;
-            place = { ...place, id: undefined, label: prefix + number };
-        }
-    }
+    if (!manual) place = distinctRoom(place, store.get());
     if (!place.id) {
         place = { ...place, id: previousId };
         namedSections.push(place);
@@ -340,7 +357,19 @@ function nameSection(pending, place, manual = false) {
         if (place.waterRoom) next.waterRoom = place.id;
     }
     store.nameFieldSection(recordId, next, pending, place, details =>
-        details ? narratedPhotoLabel(place, details) : photoLabel(place));
+        details ? narratedPhotoLabel(place, details) : photoLabel(place), check => {
+        // Room checks already verified the meter, trim and other evidence.
+        // Keep them when naming a room, but rerun the appropriate checks for
+        // an elevation, roof or a conflicting location.
+        if (!place.room || check?.subjectId !== previousId || check.failed ||
+            check.version !== photoCheckVersion(pending) || !Array.isArray(check.waterEvidence)) return;
+        if (check.visibleRoom && subjectFor(check.visibleRoom).label !== place.label.split(' · ')[0]) return;
+        check.subjectId = place.id;
+        check.version = photoCheckVersion(place);
+        if (!check.issue && check.waterSubject) {
+            return waterRoomPhotoLabel(place, check.waterSubject, check.waterSubject !== 'Overview' && check.waterArea);
+        }
+    });
     Object.assign(session, next);
     // Existing in-flight camera and microphone callbacks still hold pending.
     Object.assign(pending, place);
@@ -356,15 +385,95 @@ function nameSection(pending, place, manual = false) {
     if (active) refreshVoiceField(true);
     render();
     checkSavedPhotos();
+    if (active) resumeSectionSwitch();
+}
+
+function resumeSectionSwitch() {
+    if (!nextSectionAction || opening || savingSingle || activeItem().pendingLocation) return;
+    const proceed = nextSectionAction;
+    // Let the current transcript and all of its shot associations finish first.
+    queueMicrotask(() => {
+        if (nextSectionAction !== proceed || opening || savingSingle) return;
+        nextSectionAction = undefined;
+        if (!reviewShown && store.get().id === recordId) proceed();
+    });
 }
 
 function identifySection(target, transcript) {
     if (!target.pendingLocation || !transcript) return;
+    // A late transcription must not dismiss an in-progress manual correction.
+    if (ui.newSectionDialog.open && ui.newSectionDialog.dataset.section === target.id) return;
     for (const sentence of transcript.split(/[.!?\n]+/)) {
         const locations = spokenLocations(sentence);
-        if (locations.length === 1) nameSection(target, locations[0]);
-        if (locations.length) return;
+        // A later answer can clarify an earlier sentence mentioning two rooms.
+        if (locations.length === 1) return nameSection(target, locations[0]);
     }
+}
+
+function suggestedRoom(section, photos, record) {
+    if (!section?.pendingLocation) return;
+    const replaced = new Set(photos.map(photo => photo.fieldCaptureRetakeOf));
+    const rooms = new Set();
+    for (const photo of photos) {
+        if (photo.fieldCaptureShot !== section.id || photo.qualityWarning || replaced.has(photo.id)) continue;
+        const check = record.notes['fieldPhotoReview:' + photo.revision];
+        if (check?.subjectId === section.id && !check.failed && !check.issue && check.visibleRoom) {
+            rooms.add(check.visibleRoom);
+        }
+    }
+    // An ambiguous detail is neutral. Conflicting room evidence needs the inspector.
+    if (rooms.size !== 1) return;
+    const visual = recognizableWaterRooms.find(room => rooms.has(room.id));
+    const place = visual && roomChoices().find(room => room.label === visual.label);
+    if (place) return distinctRoom(place, record);
+}
+
+function renderSuggestion(button, section, photos, record) {
+    const place = suggestedRoom(section, photos, record);
+    button.hidden = !place;
+    if (!place) return;
+    const label = button === ui.confirmSection ? 'Use ' + place.label : 'Use ' + place.label + ' for ' + section.label;
+    if (button.textContent !== label) button.textContent = label;
+    button.onclick = () => {
+        try { nameSection(section, place); }
+        catch (error) { (reviewShown ? ui.reviewStatus : ui.captureStatus).textContent = error.message; }
+    };
+}
+
+function renderSectionPrompt(item, photos, record) {
+    const id = item.pendingLocation && !reviewShown && !retake ? item.id : undefined;
+    if (sectionReminder?.id !== id) {
+        clearTimeout(sectionReminder?.timer);
+        sectionReminder = undefined;
+        if (id) {
+            const timer = setTimeout(() => {
+                if (sectionReminder?.id !== id || store.get().id !== recordId) return;
+                sectionReminder.due = true;
+                renderFieldEvidence();
+            }, 10000);
+            sectionReminder = { id, timer, due: false };
+        }
+    }
+    ui.sectionPrompt.hidden = !id;
+    if (!id) return;
+    renderSuggestion(ui.confirmSection, item, photos, record);
+    updateSectionQuestion();
+}
+
+function updateSectionQuestion() {
+    if (ui.sectionPrompt.hidden) return;
+    const switching = !!nextSectionAction;
+    const suggested = !ui.confirmSection.hidden;
+    const listening = ui.voice.hasAttribute('data-recording');
+    const ask = switching || sectionReminder?.due || suggested;
+    ui.sectionQuestion.hidden = !ask;
+    ui.stayInSection.hidden = !switching;
+    const hint = switching ? 'Name this section to continue.' : !listening
+        ? 'Choose a name or start a voice note.' : suggested
+            ? 'Say the name or confirm below.' : 'Say “Bedroom” or “Rear elevation.”';
+    if (ui.sectionHint.textContent !== hint) ui.sectionHint.textContent = hint;
+    const action = suggested ? 'Other' : ask ? 'Choose name' : listening ? 'Say or tap to name section' : 'Name section';
+    if (ui.nameCaptureSection.textContent !== action) ui.nameCaptureSection.textContent = action;
 }
 
 function damageTargets(context) {
@@ -556,6 +665,7 @@ function renderFieldEvidence() {
     }));
     ui.fieldNotes.hidden = !notes.length;
     const photos = fieldPhotos(false, record);
+    renderSectionPrompt(item, photos, record);
     const renderTasks = (container, tasks) => {
         // A stream of speech updates must not replace the button under a tap.
         const signature = JSON.stringify([opening || savingSingle, ...tasks.map(task => [task.item.id, task.kind, task.text])]);
@@ -579,7 +689,7 @@ function renderFieldEvidence() {
         }));
     };
     renderPhotoCheckStatus(record, photos, evidenceItem);
-    const tasks = evidenceItem === automatic ? [] : fieldFollowups(evidenceItem, record, photos).filter(task =>
+    const tasks = evidenceItem === automatic || evidenceItem.pendingLocation ? [] : fieldFollowups(evidenceItem, record, photos).filter(task =>
         !(stream && activeFollowup?.text === task.text));
     renderTasks(ui.fieldFollowups, tasks);
     showCameraPrompt(tasks, photos, record);
@@ -599,6 +709,7 @@ function renderFieldEvidence() {
         ui.reviewLocationPrompt.hidden = !unlocated.length && !unnamed;
         ui.reviewLocationPrompt.textContent = unnamed ? 'Name ' + unnamed.label : 'Confirm photo locations';
         ui.reviewLocationPrompt.dataset.section = unnamed?.id || '';
+        renderSuggestion(ui.reviewConfirmSection, unnamed, photos, record);
         const canAssignTogether = locatesWaterRoom(automatic) && unlocated.length > 1;
         ui.reviewAssignRoom.hidden = !canAssignTogether;
         if (canAssignTogether) {
@@ -654,7 +765,7 @@ function reviewPhotos(record) {
         const issue = !label?.trim() ? 'Photo needs a label' : photo.qualityWarning || (check?.subjectId === subject ? check.issue : '');
         const replaced = retaken.has(photo.id);
         const active = !replaced && subject !== risk.id;
-        const unchecked = active && !subjectFor(subject).pendingLocation && (subject !== automatic.id || locatesWaterRoom(automatic)) &&
+        const unchecked = active && (subject !== automatic.id || locatesWaterRoom(automatic)) &&
             (check?.subjectId !== subject || check.failed || check.version !== photoCheckVersion(subjectFor(subject)));
         return { ...photo, number, replaced, issue: active ? issue : '', unchecked };
     });
@@ -1125,9 +1236,7 @@ async function selectShot(item, original, followup) {
     if (opening || savingSingle) return;
     reviewShown = false;
     if (item.id !== session.active && session.activeSection && !original) {
-        const previous = session.active;
-        changeCaptureSection(item);
-        if (session.active === previous) return;
+        if (!changeCaptureSection(item, () => selectShot(item, original, followup))) return;
     }
     retake = original;
     activeFollowup = followup && { ...followup, keepOpen: !!stream || item.room || item.waterRoom };
@@ -1196,6 +1305,7 @@ async function selectShot(item, original, followup) {
     } finally {
         opening = false;
         render();
+        resumeSectionSwitch();
     }
 }
 
@@ -1314,6 +1424,7 @@ async function savePhoto(file, target, canvas, shot) {
         pendingPhotos--;
         if (exclusive) savingSingle = false;
         render();
+        if (exclusive) resumeSectionSwitch();
     }
 }
 
@@ -1336,7 +1447,7 @@ function refinementsFor(item) {
 function photoContext(record, photo, item) {
     return Object.values(record.observations).filter(note => {
         if ((photo.id && note.photoId === photo.id) || (photo.fieldCaptureNoteId && note.id === photo.fieldCaptureNoteId)) return true;
-        if ((item.waterRoom || item.room || locatesWaterRoom(item)) && photo.id) return false;
+        if ((item.waterRoom || item.room || item.pendingLocation || locatesWaterRoom(item)) && photo.id) return false;
         if (photo.fieldCaptureNoteId && (photo.fieldCaptureNarrated || note.fieldCaptureBatch)) return false;
         if (note.fieldCaptureShot) return note.fieldCaptureShot === item.id;
         return (item.elevationKey && note.elevationKey === item.elevationKey) || note.location === item.label;
@@ -1426,9 +1537,11 @@ async function verifyWaterTrim(mediaType, base64Data) {
 
 async function checkPhoto(item, photo, context) {
     const key = 'fieldPhotoReview:' + photo.revision;
-    const locateRoom = locatesWaterRoom(item);
+    const locateRoom = item.pendingLocation || locatesWaterRoom(item);
     const reviewWater = item.waterRoom || item.room || locateRoom;
-    const allowedSubjects = reviewWater ? waterSubjects : refinementsFor(item);
+    const allowedSubjects = item.pendingLocation
+        ? [...new Set([...waterSubjects, ...photoSubjects.elevations, ...photoSubjects.roof])]
+        : reviewWater ? waterSubjects : refinementsFor(item);
     const reportedDamage = damageTargets(context);
     if (photo.fieldCaptureDamage && !reportedDamage.includes(photo.fieldCaptureDamage)) {
         reportedDamage.push(photo.fieldCaptureDamage);
@@ -1446,7 +1559,7 @@ async function checkPhoto(item, photo, context) {
             payload: {
                 model: 'gpt-4.1', max_tokens: 600, text: photoCheckFormat(allowedSubjects, reviewWater, locateRoom),
                 system: 'Review one property inspection photo. ' + (locateRoom
-                    ? 'The room is unknown. Set visibleRoom to a listed room type only when distinctive features establish it. A toilet or bathtub establishes a bathroom, but a door, flooring, cabinet, or sink alone does not. Never infer a specific named bathroom from the image. Use an empty string if the room cannot be determined. An unknown room is not a subject mismatch. '
+                    ? 'The room is unknown. Use the photo alone for visibleRoom, including fixtures in the background of an overview. A clearly visible toilet or bathtub indicates water-bathroom. A range with kitchen counters suggests water-kitchen. Require distinctive visual evidence. A sink, cabinet, door, flooring, trim or blank wall alone is insufficient. Never guess the occupant, room number or direction. For an exterior, roof, unclear image or conflicting cues, leave visibleRoom empty. An unknown room is not a subject mismatch. '
                     : 'The location was supplied by the adjuster; never infer a different location from an image. ') +
                     'Use the notes only to clarify visible evidence. Never diagnose damage. Flag only clear exceptions. Return JSON with issue as "", "Photo appears blurry", or "Photo may show a different subject"; view as "Overview", "Close-up", "Detail", or ""; and subject as one of the allowed subjects or "". Use Overview only for a wide view of the selected area. For an overview leave subject empty. For a close-up or detail name the visible component only when identifiable. If unsure leave fields empty. Never name a component merely because it appears in the notes. For elevation photos, the first image is the entire photo. Additional images are enlarged left and right edge crops of that exact photo. Follow both wall edges from the eaves to the ground to find painted or partly obscured drainpipes and elbows. Distinguish them from corner trim, conduit, and shadows. Return downspoutVisible true for a clearly identifiable segment, even at the edge of an overview. Return downspoutSizeInches only when a tape or ruler and both measurement endpoints are legible in this image. Read the measurement at the edge; use null if unclear. Return documentedDamage as an array using only exact phrases from reportedDamage whose actual defect and stated location are clearly visible in this photo. A wide shot, different dent, or notes alone do not verify damage. A prior photo or the selected capture purpose is not evidence.' + (reviewWater ? '\n' + waterPhotoInstructions : ''),
                 messages: [{ role: 'user', content: [
@@ -1500,9 +1613,12 @@ async function checkPhoto(item, photo, context) {
         const latest = store.get();
         const currentPhoto = latest.photos[photo.id];
         if (latest.id !== recordId || currentPhoto?.revision !== photo.revision ||
+            (item.pendingLocation && !subjectFor(item.id).pendingLocation) ||
             currentPhoto.fieldCaptureShot !== photo.fieldCaptureShot ||
             photoContext(latest, { ...currentPhoto, id: photo.id }, item) !== context) return;
-        if (locateRoom) {
+        // Automatic legacy captures can assign one image. A new section must
+        // stay together and wait for the inspector to say or confirm its name.
+        if (locateRoom && !item.pendingLocation) {
             const roomsFromNote = spokenRooms(context);
             const room = roomsFromNote.length === 1 ? rememberCaptureSection(roomsFromNote[0])
                 : !issue && !photo.qualityWarning ? recognizableWaterRooms.find(candidate => candidate.id === visibleRoom) : undefined;
@@ -1541,8 +1657,13 @@ async function checkPhoto(item, photo, context) {
         const prior = latest.notes[key];
         // A later general check can miss a previously identified downspout in the same image.
         const priorSameArea = prior?.subjectId === photo.fieldCaptureShot;
+        const fixtureRoom = ['Toilet', 'Tub'].includes(subject) ? 'water-bathroom' : '';
+        const suggestedRoomId = !issue && !photo.qualityWarning &&
+            (!visibleRoom || !fixtureRoom || visibleRoom === fixtureRoom)
+            ? recognizableWaterRooms.find(room => room.id === (visibleRoom || fixtureRoom))?.id : undefined;
         store.note(key, {
             issue, context, subjectId: item.id, version: photoCheckVersion(item),
+            ...(item.pendingLocation ? { visibleRoom: suggestedRoomId } : {}),
             downspoutVisible: !!visible || (priorSameArea && prior.downspoutVisible === true),
             downspoutSizeInches: measured ? downspoutSizeInches : null,
             ...(reviewWater ? { waterEvidence: [...verifiedWater], waterSubject, waterVerifiedTrim: trim ? [trim] : [],
@@ -1560,7 +1681,7 @@ async function checkPhoto(item, photo, context) {
             store.labelGuidedPhotos(recordId, [{
                 id: photo.id, revision: photo.revision, label: [photoLabel(item), ...detail].join(' · ')
             }]);
-        } else if ((item.waterRoom || item.room) && issue !== 'Photo appears blurry') {
+        } else if ((item.waterRoom || item.room || item.pendingLocation) && issue !== 'Photo appears blurry') {
             store.labelGuidedPhotos(recordId, [{ id: photo.id, revision: photo.revision, label: waterLabel }]);
         } else if (allowedSubjects && !issue && !photo.fieldCaptureTask) {
             store.labelGuidedPhotos(recordId, [{
@@ -1574,6 +1695,7 @@ async function checkPhoto(item, photo, context) {
             const record = store.get();
             const current = record.photos[photo.id];
             if (record.id !== recordId || current?.revision !== photo.revision ||
+                (item.pendingLocation && !subjectFor(item.id).pendingLocation) ||
                 current.fieldCaptureShot !== photo.fieldCaptureShot ||
                 photoContext(record, { ...current, id: photo.id }, item) !== context) return;
             const prior = record.notes[key];
@@ -1644,14 +1766,16 @@ function runPhotoChecks() {
         const saved = record.photos[id];
         if (saved?.revision !== revision || retaken.has(id)) continue;
         const item = subjectFor(saved.fieldCaptureShot);
-        if (item.pendingLocation || item === risk || (item === automatic && !locatesWaterRoom(item))) continue;
+        if (item === risk || (item === automatic && !locatesWaterRoom(item))) continue;
         const photo = { ...saved, id };
         const context = photoContext(record, photo, item);
         const prior = record.notes['fieldPhotoReview:' + revision];
         if (prior && (!prior.failed || !retry) && prior.version === photoCheckVersion(item) &&
             prior.subjectId === item.id && prior.context === context) continue;
         aiJobs.add(revision);
-        void checkPhoto(item, photo, context).finally(() => {
+        // Live recording callbacks share the mutable pending section. Take a
+        // snapshot for this request so a late result cannot rename a saved room.
+        void checkPhoto(item.pendingLocation ? { ...item } : item, photo, context).finally(() => {
             aiJobs.delete(revision);
             runPhotoChecks();
         });
@@ -1662,6 +1786,7 @@ function runPhotoChecks() {
 }
 
 function showReview() {
+    nextSectionAction = undefined;
     stopVoice();
     retake = undefined;
     stopCamera();
@@ -1702,7 +1827,7 @@ function refreshVoiceField(refreshHistory = false) {
             liveEvidenceTimer = undefined;
             if (store.get().id !== recordId) return;
             const current = recording || cameraDictation;
-            if (current?.target.pendingLocation && !ui.newSectionDialog.open) {
+            if (current?.target.pendingLocation) {
                 // Display interim speech immediately, but never commit an
                 // unfinished browser hypothesis as the name of a whole room.
                 const text = current.confirmedText ?? current.previewText ?? current.liveText;
@@ -2296,6 +2421,7 @@ function setVoiceState(button, state) {
     button.disabled = state === 'finishing';
     if (button !== ui.voice) return;
     renderCamera();
+    updateSectionQuestion();
     if (state === 'idle' && queuedCameraStart) {
         const item = queuedCameraStart;
         queuedCameraStart = undefined;
@@ -2633,6 +2759,7 @@ function showLiveField() {
 
 function restoreFieldEditor(hide) {
     ui.typeVoiceNote.after(ui.voiceFallback);
+    if (hide && ui.voiceText.readOnly) ui.voiceText.value = '';
     ui.voiceText.readOnly = false;
     ui.voiceText.placeholder = '';
     ui.voiceFallback.hidden = hide;
@@ -2656,6 +2783,7 @@ ui.typeVoiceNote.onclick = () => {
         ui.voiceText.value = '';
     }
     const wasHidden = ui.voiceFallback.hidden;
+    if (!wasHidden && ui.voiceText.value.trim()) return ui.voiceFallback.requestSubmit();
     ui.voiceFallback.hidden = !wasHidden;
     ui.typeVoiceNote.setAttribute('aria-expanded', String(wasHidden));
     if (wasHidden) ui.voiceText.focus();
@@ -2740,6 +2868,7 @@ ui.cameraPrompts.onclick = () => {
     ui.fieldFollowups.scrollIntoView({ block: 'start' });
 };
 ui.closeCamera.onclick = () => {
+    nextSectionAction = undefined;
     if (retake) return showReview();
     stopCamera();
     renderFieldEvidence();
@@ -2797,13 +2926,17 @@ function showCustomSectionName(open) {
     if (open) ui.newSectionName.focus();
 }
 
-ui.newCaptureSection.onclick = () => {
+ui.stayInSection.onclick = () => {
+    nextSectionAction = undefined;
+    renderFieldEvidence();
+};
+ui.newCaptureSection.onclick = function startSection() {
     const section = {
         id: 'section-' + crypto.randomUUID(), label: 'Section ' + ((session.sectionOrder?.length || 0) + 1),
         section: 'Miscellaneous', pendingLocation: true, lockedSection: true
     };
     try {
-        if (changeCaptureSection(section)) void selectShot(section);
+        if (changeCaptureSection(section, startSection)) void selectShot(section);
     } catch (error) {
         ui.captureStatus.textContent = error.message;
     }
@@ -2835,6 +2968,14 @@ function showSectionNames(id) {
 }
 ui.customSection.onclick = () => showCustomSectionName(ui.newSectionForm.hidden);
 ui.cancelSection.onclick = () => ui.newSectionDialog.close();
+ui.newSectionDialog.onclose = () => {
+    const section = subjectFor(ui.newSectionDialog.dataset.section);
+    if (!section.pendingLocation) return;
+    const mic = recording || cameraDictation;
+    const speech = mic?.target === section && (mic.confirmedText ?? mic.previewText ?? mic.liveText);
+    try { identifySection(section, speech || sectionTranscript(section)); }
+    catch (error) { (reviewShown ? ui.reviewStatus : ui.captureStatus).textContent = error.message; }
+};
 ui.newSectionForm.onsubmit = event => {
     event.preventDefault();
     const name = store.captureRoomLabel(ui.newSectionName.value.trim().replace(/\s+/g, ' '));
@@ -2887,6 +3028,7 @@ ui.backButton.onclick = () => {
     render();
 };
 window.addEventListener('pagehide', () => {
+    nextSectionAction = undefined;
     stopCamera();
     stopVoice();
 });
